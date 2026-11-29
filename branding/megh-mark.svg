@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <title>Megh mark</title>
+  <circle cx="57" cy="47" r="21" fill="#5B3DF5"/>
+  <circle cx="36" cy="58" r="15" fill="#9A86FF" fill-opacity="0.92"/>
+  <circle cx="72" cy="60" r="12" fill="#9A86FF" fill-opacity="0.92"/>
+  <polygon points="49,49 49,67 64,58" fill="#FFFFFF"/>
+</svg>

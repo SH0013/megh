@@ -1,0 +1,140 @@
+package dev.megh.tv.library
+
+import dev.megh.core.drive.LibrarySnapshot
+import dev.megh.core.media.FileMatch
+import dev.megh.core.media.Metadata
+import dev.megh.core.media.TitleGuess
+import dev.megh.core.media.TitleParser
+import dev.megh.core.tmdb.SearchResult
+import dev.megh.core.tmdb.TitleInfo
+import dev.megh.core.tmdb.TitleKind
+import dev.megh.core.tmdb.TmdbClient
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Looks up every not-yet-matched video on TMDb, one search per title (copies
+ * and episodes share it), a few at a time. Results arrive through [onProgress]
+ * as they come, so posters fill in while it runs. A failed lookup (offline,
+ * TMDb busy) is left for the next refresh rather than marked personal.
+ */
+class TitleMatcher(private val tmdb: TmdbClient) {
+    private class Found(val result: SearchResult?)
+
+    private val searches = ConcurrentHashMap<String, Found>()
+    private val seasonsFetched: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+    suspend fun matchNew(
+        snapshot: LibrarySnapshot,
+        start: Metadata,
+        onProgress: suspend (Metadata) -> Unit,
+    ): Metadata = withContext(Dispatchers.IO) {
+        val pending = snapshot.files.filter { it.isVideo && it.id !in start.files }
+        if (pending.isEmpty()) return@withContext start
+
+        val lock = Mutex()
+        var meta = start
+        val guesses = pending.groupBy { TitleParser.guess(it, snapshot.folderNames) }
+
+        // Nobody's film: personal videos straight away.
+        guesses[null]?.let { files -> meta = meta.copy(files = meta.files + files.associate { it.id to null }) }
+        var sinceReport = 0
+
+        val parallel = Semaphore(PARALLEL)
+        coroutineScope {
+            guesses.filterKeys { it != null }.map { (guess, files) ->
+                async {
+                    parallel.withPermit {
+                        val found = try {
+                            resolve(guess!!, files.map { it.id }) { key -> lock.withLock { meta.titles[key] } }
+                        } catch (_: IOException) {
+                            return@withPermit
+                        }
+                        lock.withLock {
+                            meta = found(meta)
+                            if (++sinceReport >= REPORT_EVERY) {
+                                sinceReport = 0
+                                onProgress(meta)
+                            }
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+        meta
+    }
+
+    /**
+     * Re-fetches titles saved before Megh kept something it now needs (their
+     * original language, for the Language filter). Once per title.
+     */
+    suspend fun refreshStale(start: Metadata, onProgress: suspend (Metadata) -> Unit): Metadata = withContext(Dispatchers.IO) {
+        val stale = start.titles.values.filter { it.stale }
+        if (stale.isEmpty()) return@withContext start
+        val lock = Mutex()
+        var meta = start
+        var sinceReport = 0
+        val parallel = Semaphore(PARALLEL)
+        coroutineScope {
+            stale.map { old ->
+                async {
+                    parallel.withPermit {
+                        val fresh = try { tmdb.details(old.kind, old.id) } catch (_: IOException) { return@withPermit }
+                        lock.withLock {
+                            meta = meta.copy(titles = meta.titles + (fresh.key to fresh))
+                            if (++sinceReport >= REPORT_EVERY * 4) {
+                                sinceReport = 0
+                                onProgress(meta)
+                            }
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+        meta
+    }
+
+    /** How one guess changes the metadata: its files matched (or personal), and the title fetched. */
+    private suspend fun resolve(
+        guess: TitleGuess,
+        fileIds: List<String>,
+        cached: suspend (String) -> TitleInfo?,
+    ): (Metadata) -> Metadata {
+        // Every episode of a show shares one search, and each season one lookup.
+        val hit = searches.getOrPut(guess.key) { Found(tmdb.match(guess)) }.result
+            ?: return { m -> m.copy(files = m.files + fileIds.associateWith { null }) }
+        val kind = if (guess is TitleGuess.Episode) TitleKind.TV else TitleKind.MOVIE
+        val key = TitleInfo.keyOf(kind, hit.id)
+        val info = cached(key) ?: tmdb.details(kind, hit.id)
+        val episodes = if (guess is TitleGuess.Episode && seasonsFetched.add("${hit.id}:${guess.season}")) {
+            runCatching { tmdb.season(hit.id, guess.season) }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+        val match = when (guess) {
+            is TitleGuess.Episode -> FileMatch(kind, hit.id, guess.season, guess.episode)
+            is TitleGuess.Movie -> FileMatch(kind, hit.id)
+        }
+        return { m ->
+            m.copy(
+                files = m.files + fileIds.associateWith { match },
+                titles = m.titles + (key to info),
+                episodes = m.episodes + episodes.associateBy { Metadata.episodeKey(hit.id, it.season, it.episode) },
+            )
+        }
+    }
+
+    private companion object {
+        const val PARALLEL = 4
+        const val REPORT_EVERY = 8
+    }
+}

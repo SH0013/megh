@@ -1,0 +1,188 @@
+package dev.megh.tv.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.tv.material3.MaterialTheme
+import androidx.tv.material3.Text
+import coil.ImageLoader
+import dev.megh.core.drive.DriveFile
+import dev.megh.core.drive.MediaLabels
+import dev.megh.core.media.Catalog
+import dev.megh.core.media.FolderNode
+import dev.megh.core.media.FolderTree
+import dev.megh.core.media.WatchEntry
+import dev.megh.core.tmdb.TmdbImages
+import dev.megh.tv.R
+import dev.megh.tv.ui.theme.MeghColors
+import kotlinx.coroutines.delay
+
+/**
+ * Drive's own folders, like a file explorer: subfolders first, then what's
+ * in this one. [folderId] null is the top level (My Drive, shared drives,
+ * Shared with me). Recognised films show TMDb's picture and title, with the
+ * file name underneath.
+ */
+@Composable
+fun FolderBrowserScreen(
+    tree: FolderTree,
+    folderId: String?,
+    catalog: Catalog,
+    images: ImageLoader?,
+    watch: Map<String, WatchEntry>,
+    onOpenFolder: (String) -> Unit,
+    onOpenFile: (DriveFile, List<DriveFile>) -> Unit,
+    onPlayAll: (List<DriveFile>) -> Unit,
+    onSlideshow: (List<DriveFile>) -> Unit,
+    grabFocus: Boolean,
+) {
+    val folders = remember(tree, folderId) { if (folderId == null) tree.roots else tree.folders(folderId) }
+    var byDate by remember { mutableStateOf(false) }
+    val files = remember(tree, folderId, byDate) {
+        val inHere = folderId?.let(tree::files).orEmpty()
+        if (byDate) inHere.sortedByDescending { it.createdTime ?: it.modifiedTime ?: "" } else inHere
+    }
+    val videos = files.filter { it.isVideo }
+    val photos = files.filter { it.isImage }
+    val first = remember { FocusRequester() }
+
+    Column(Modifier.fillMaxSize()) {
+        Column(Modifier.padding(start = 48.dp, top = 32.dp, end = 48.dp, bottom = 8.dp)) {
+            val crumbs = folderId?.let(tree::path).orEmpty()
+            Text(crumbs.lastOrNull()?.name ?: "Folders", style = MaterialTheme.typography.displaySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                if (crumbs.size > 1) crumbs.dropLast(1).joinToString("  ›  ") { it.name } else summary(folders.size, files.size),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MeghColors.TextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        LazyVerticalGrid(
+            columns = GridCells.Adaptive(VideoCardWidth),
+            contentPadding = PaddingValues(start = 48.dp, end = 48.dp, top = 8.dp, bottom = 32.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            if (files.isNotEmpty()) {
+                item(key = "actions", span = { GridItemSpan(maxLineSpan) }) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        if (videos.isNotEmpty()) {
+                            MeghButton(onClick = { onPlayAll(videos) }, modifier = if (folders.isEmpty()) Modifier.focusRequester(first) else Modifier) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(R.drawable.ic_play, size = 18.dp)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Play all ${videos.size}")
+                                }
+                            }
+                        }
+                        if (photos.isNotEmpty()) {
+                            MeghButton(onClick = { onSlideshow(photos) }, modifier = if (folders.isEmpty() && videos.isEmpty()) Modifier.focusRequester(first) else Modifier) {
+                                Text("Slideshow")
+                            }
+                        }
+                        MeghButton(onClick = { byDate = !byDate }) { Text(if (byDate) "Sort: Newest first" else "Sort: A–Z") }
+                    }
+                }
+            }
+            items(folders, key = { "d:" + it.id }) { folder ->
+                FolderCard(folder, tree, catalog, images, { onOpenFolder(folder.id) }, if (folder == folders.first()) Modifier.focusRequester(first) else Modifier)
+            }
+            items(files, key = { it.id }) { file ->
+                FileCard(file, catalog, images, watch[file.id]?.takeIf { it.resumable }?.progress) { onOpenFile(file, files) }
+            }
+        }
+    }
+    LaunchedEffect(grabFocus, folders, files.isEmpty()) {
+        // The grid may not be laid out on the first try.
+        if (grabFocus) repeat(10) {
+            if (runCatching { first.requestFocus(FocusDirection.Enter) }.getOrDefault(false)) return@LaunchedEffect
+            delay(50)
+        }
+    }
+}
+
+private fun summary(folders: Int, files: Int): String = listOfNotNull(
+    folders.takeIf { it > 0 }?.let { "$it ${if (it == 1) "folder" else "folders"}" },
+    files.takeIf { it > 0 }?.let { "$it ${if (it == 1) "file" else "files"}" },
+).joinToString(" · ")
+
+@Composable
+private fun FolderCard(folder: FolderNode, tree: FolderTree, catalog: Catalog, images: ImageLoader?, onClick: () -> Unit, modifier: Modifier) {
+    // A picture from inside, so folders are recognisable: a film's TMDb
+    // picture first (Drive's own frames are often a censor certificate).
+    val inside = remember(folder.id, tree) { tree.filesBelow(folder.id) }
+    val backdrop = remember(inside, catalog) { inside.firstNotNullOfOrNull { catalog.infoOf(it)?.backdropPath }?.let(TmdbImages::backdrop) }
+    // A video's frame over a photo: photos are often screenshots of private things.
+    val cover = remember(inside) {
+        inside.firstOrNull { it.isVideo && it.thumbnailLink != null } ?: inside.firstOrNull { it.thumbnailLink != null }
+    }
+    Tile(VideoCardWidth, VideoCardWidth * 9f / 16f, onClick, modifier, title = folder.name, subtitle = "${folder.count} ${if (folder.count == 1) "item" else "items"}") {
+        Box(Modifier.fillMaxSize().background(MeghColors.Surface)) {
+            if (backdrop != null) RemoteImage(backdrop, images, folder.name, Modifier.fillMaxSize())
+            else if (cover != null) Thumbnail(cover, images, Modifier.fillMaxSize())
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.3f to Color.Transparent, 1f to Color(0xB3000000))))
+            Icon(R.drawable.ic_folder, size = 22.dp, modifier = Modifier.align(Alignment.BottomStart).padding(8.dp), tint = Color.White)
+        }
+    }
+}
+
+/** Every file the same 16:9 card: TMDb's picture for known films, Drive's otherwise. */
+@Composable
+private fun FileCard(file: DriveFile, catalog: Catalog, images: ImageLoader?, progress: Float?, onClick: () -> Unit) {
+    val title = remember(catalog, file.id) { catalog.titleOf(file) }
+    val info = title?.info
+    val caption = info?.displayTitle ?: MediaLabels.title(file)
+    WithCardMenu(CardTarget(caption, listOf(file), title)) { Tile(VideoCardWidth, VideoCardWidth * 9f / 16f, onClick, title = caption, subtitle = if (info != null) file.name else fileKind(file)) {
+        Box(Modifier.fillMaxSize()) {
+            val backdrop = TmdbImages.backdrop(info?.backdropPath)
+            when {
+                backdrop != null -> RemoteImage(backdrop, images, caption, Modifier.fillMaxSize())
+                file.isPdf -> Box(Modifier.fillMaxSize().background(MeghColors.Surface), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text("PDF", style = MaterialTheme.typography.headlineSmall)
+                        Spacer(Modifier.height(4.dp))
+                        Text(file.name, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp))
+                    }
+                }
+                else -> Thumbnail(file, images, Modifier.fillMaxSize())
+            }
+            if (progress != null) ProgressBar(progress, Modifier.align(Alignment.BottomStart))
+        }
+    } }
+}
+
+private fun fileKind(file: DriveFile): String = when {
+    file.isVideo -> MediaLabels.videoDetails(file).ifEmpty { "Video" }
+    file.isPdf -> "PDF"
+    else -> MediaLabels.photoDetails(file).ifEmpty { "Photo" }
+}

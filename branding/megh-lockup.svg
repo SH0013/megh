@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180">
+  <title>Megh logo lockup (needs the Sora font installed to render the wordmark)</title>
+  <rect width="320" height="180" fill="#120D2E"/>
+  <g transform="translate(26,42)">
+    <circle cx="57" cy="47" r="21" fill="#5B3DF5"/>
+    <circle cx="36" cy="58" r="15" fill="#9A86FF" fill-opacity="0.92"/>
+    <circle cx="72" cy="60" r="12" fill="#9A86FF" fill-opacity="0.92"/>
+    <polygon points="49,49 49,67 64,58" fill="#FFFFFF"/>
+  </g>
+  <text x="122" y="108" font-family="Sora" font-weight="600" font-size="46" letter-spacing="-1" fill="#FFFFFF">megh</text>
+</svg>

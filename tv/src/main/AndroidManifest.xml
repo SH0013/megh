@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- libmpv declares minSdk 26; on 25 (Fire OS 6) it is never loaded —
+         see MpvEngine.isSupported. -->
+    <uses-sdk tools:overrideLibrary="dev.jdtech.mpv" />
+
+    <uses-feature
+        android:name="android.hardware.touchscreen"
+        android:required="false" />
+    <uses-feature
+        android:name="android.software.leanback"
+        android:required="true" />
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Pairing screen shows the TV's Wi-Fi address for manual entry. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <!-- allowBackup=false: EncryptedSharedPreferences key material must never
+         be cloud-backed-up. -->
+    <application
+        android:allowBackup="false"
+        android:largeHeap="true"
+        android:banner="@drawable/banner"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:theme="@style/Theme.Megh.Tv">
+
+        <activity
+            android:name=".ui.MainActivity"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <activity
+            android:name=".ui.PlayerActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".pairing.PairingActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".pairing.SignInActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".ui.LicensesActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".ui.PhotoActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".ui.DocumentActivity"
+            android:exported="false" />
+
+    </application>
+
+</manifest>

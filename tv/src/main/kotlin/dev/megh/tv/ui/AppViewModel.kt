@@ -1,0 +1,373 @@
+package dev.megh.tv.ui
+
+import android.app.Application
+import android.content.Context
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import coil.ImageLoader
+import dev.megh.core.AccessError
+import dev.megh.core.drive.DriveClient
+import dev.megh.core.drive.DriveFile
+import dev.megh.core.drive.LibrarySnapshot
+import dev.megh.core.media.Catalog
+import dev.megh.core.media.FileMatch
+import dev.megh.core.media.FolderTree
+import dev.megh.core.media.Metadata
+import dev.megh.core.media.WatchEntry
+import dev.megh.core.tmdb.SearchResult
+import dev.megh.core.tmdb.TitleKind
+import dev.megh.core.tmdb.TmdbClient
+import dev.megh.tv.BuildConfig
+import dev.megh.tv.auth.OAuthClients
+import dev.megh.tv.auth.SecureTokenStore
+import dev.megh.tv.auth.TvTokenProvider
+import dev.megh.tv.library.LibraryRepository
+import dev.megh.tv.library.LibraryState
+import dev.megh.tv.library.MetadataStore
+import dev.megh.tv.library.TitleMatcher
+import dev.megh.tv.library.WatchHistory
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+
+/**
+ * Linked accounts and the library on show: one account's, or every account's
+ * combined (the default with two or more). Each account's library, TMDb
+ * matches and watch progress are still stored separately and merged here, so
+ * adding or removing one never touches the others.
+ */
+class AppViewModel(app: Application) : AndroidViewModel(app) {
+    private val store = SecureTokenStore(app)
+    private val repository = LibraryRepository(app)
+    private val http = OkHttpClient()
+    private val prefs = app.getSharedPreferences("megh_ui", Context.MODE_PRIVATE)
+
+    private val _accounts = MutableStateFlow<List<String>?>(null)
+    /** Null until read; empty means nothing is linked yet. */
+    val accounts: StateFlow<List<String>?> = _accounts.asStateFlow()
+
+    private val _view = MutableStateFlow<String?>(null)
+    /** What's shown: an account's email, or [ALL]. Null with no accounts. */
+    val view: StateFlow<String?> = _view.asStateFlow()
+
+    private val _email = MutableStateFlow<String?>(null)
+    /** The account in view, or the first one when all are combined: for anything that needs just one. */
+    val email: StateFlow<String?> = _email.asStateFlow()
+
+    private val _library = MutableStateFlow(LibraryState())
+    val library: StateFlow<LibraryState> = _library.asStateFlow()
+
+    private val _images = MutableStateFlow<ImageLoader?>(null)
+    val images: StateFlow<ImageLoader?> = _images.asStateFlow()
+
+    private val _watch = MutableStateFlow<Map<String, WatchEntry>>(emptyMap())
+    /** Where each video was left, across the accounts in view. */
+    val watch: StateFlow<Map<String, WatchEntry>> = _watch.asStateFlow()
+
+    private val _catalog = MutableStateFlow(Catalog())
+    /** Films, shows and everything else: Drive's files with TMDb's details. */
+    val catalog: StateFlow<Catalog> = _catalog.asStateFlow()
+
+    private val _tree = MutableStateFlow<FolderTree?>(null)
+    /** Drive's own folders, for the Folders tab. */
+    val tree: StateFlow<FolderTree?> = _tree.asStateFlow()
+
+    private val _files = MutableStateFlow<List<DriveFile>>(emptyList())
+    /** Every file Megh can show, for Search. */
+    val files: StateFlow<List<DriveFile>> = _files.asStateFlow()
+
+    // Per account, merged by [recompute]. Touched only on the main thread.
+    private val snapshots = LinkedHashMap<String, LibrarySnapshot>()
+    private val metadata = LinkedHashMap<String, Metadata>()
+    private val loading = HashSet<String>()
+    private val errors = LinkedHashMap<String, AccessError>()
+    private var combined: LibrarySnapshot? = null
+
+    private var loadJob: Job? = null
+
+    init {
+        // New uploads appear without restarting Megh: Drive is read again
+        // every 30 minutes, quietly, and anything new is matched on TMDb.
+        viewModelScope.launch {
+            while (true) {
+                kotlinx.coroutines.delay(REFRESH_EVERY_MS)
+                if (loadJob?.isActive == true) continue
+                val emails = inView()
+                loadJob = launch {
+                    emails.forEach { email ->
+                        launch { load(email, TvTokenProvider(store, OAuthClients.refresher(http), email), quietly = true) }
+                    }
+                }
+            }
+        }
+    }
+
+    /** The accounts the current view covers. */
+    private fun inView(): List<String> {
+        val all = _accounts.value.orEmpty()
+        return when (val v = _view.value) {
+            null -> emptyList()
+            ALL -> all
+            else -> listOf(v).filter { it in all }
+        }
+    }
+
+    /** Re-reads watch progress: the player saves it while Home is hidden. */
+    fun refreshWatching() {
+        val emails = inView()
+        viewModelScope.launch {
+            _watch.value = withContext(Dispatchers.IO) {
+                emails.fold(emptyMap()) { acc, email -> acc + WatchHistory(getApplication(), email).all() }
+            }
+        }
+    }
+
+    private var lastSignIn = prefs.getLong(KEY_SIGNED_IN_AT, 0)
+
+    /**
+     * Picks up accounts added or removed elsewhere. A sign-in (even again
+     * with the same account, to reconnect it) shows that account, or all of
+     * them when that's what was on show.
+     */
+    fun refreshAccounts() {
+        val emails = store.listEmails()
+        val signedIn = prefs.getLong(KEY_SIGNED_IN_AT, 0)
+        if (emails == _accounts.value && signedIn == lastSignIn) return
+        lastSignIn = signedIn
+        _accounts.value = emails
+        val remembered = prefs.getString(KEY_SELECTED, null)
+        open(
+            when {
+                emails.isEmpty() -> null
+                remembered == ALL && emails.size > 1 -> ALL
+                remembered in emails -> remembered
+                emails.size > 1 && remembered == null -> ALL
+                else -> emails.first()
+            },
+        )
+    }
+
+    /** Shows one account, or [ALL]. */
+    fun select(view: String) {
+        prefs.edit().putString(KEY_SELECTED, view).apply()
+        open(view)
+    }
+
+    fun retry() = open(_view.value)
+
+    fun remove(email: String) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                repository.delete(email)
+                WatchHistory(getApplication(), email).delete()
+                MetadataStore(getApplication(), email).delete()
+                // Local record goes first; revocation at Google is best-effort.
+                store.remove(email, http)
+            }
+            val emails = store.listEmails()
+            _accounts.value = emails
+            val view = _view.value
+            open(if (view == email || (view == ALL && emails.size < 2)) emails.firstOrNull() else view)
+        }
+    }
+
+    private fun open(view: String?) {
+        loadJob?.cancel()
+        _view.value = view
+        snapshots.clear()
+        metadata.clear()
+        loading.clear()
+        errors.clear()
+        combined = null
+        _catalog.value = Catalog()
+        _tree.value = null
+        _files.value = emptyList()
+        _watch.value = emptyMap()
+        val emails = inView()
+        _email.value = emails.firstOrNull()
+        refreshWatching()
+        if (emails.isEmpty()) {
+            _images.value = null
+            _library.value = LibraryState()
+            return
+        }
+        val tokens = emails.associateWith { TvTokenProvider(store, OAuthClients.refresher(http), it) }
+        _images.value = DriveImages.loader(getApplication(), tokens)
+        _library.value = LibraryState(loading = true)
+        loading += emails
+        loadJob = viewModelScope.launch {
+            emails.forEach { email -> launch { load(email, tokens.getValue(email)) } }
+        }
+    }
+
+    /**
+     * One account: its saved library at once, then Drive's current one, then
+     * TMDb for anything new. [quietly]: a background refresh of what's on
+     * screen, so the saved copies aren't shown again first.
+     */
+    private suspend fun load(email: String, tokens: TvTokenProvider, quietly: Boolean = false) {
+        val metadataStore = MetadataStore(getApplication(), email)
+        if (!quietly) {
+            metadata[email] = withContext(Dispatchers.IO) { metadataStore.load() }
+            withContext(Dispatchers.IO) { repository.load(email) }?.let {
+                snapshots[email] = it
+                recompute()
+            }
+        }
+        try {
+            val fresh = withContext(Dispatchers.IO) {
+                repository.fetch(DriveClient(http, tokens)).also { repository.save(email, it) }
+            }
+            snapshots[email] = fresh
+            loading -= email
+            recompute()
+            match(email, fresh, metadataStore)
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            android.util.Log.w("Megh", "library load failed for one account", e)
+            loading -= email
+            // A failed background refresh keeps the library on screen without a warning.
+            if (!quietly) errors[email] = AccessError.from(e)
+            recompute()
+        }
+    }
+
+    /** Merges the accounts in view into what the screens show. */
+    private suspend fun recompute() {
+        val parts = inView().mapNotNull { email -> snapshots[email]?.let { email to it } }.toMap()
+        val error = errors.values.firstOrNull()
+        if (parts.isEmpty()) {
+            _library.value = LibraryState(loading = loading.isNotEmpty(), error = error)
+            return
+        }
+        val meta = metadata.values.fold(Metadata(version = Metadata.VERSION)) { acc, m -> acc + m }
+        val merged = withContext(Dispatchers.Default) { LibrarySnapshot.combine(parts) }
+        val changed = merged.files.size != combined?.files?.size || merged.folderNames != combined?.folderNames
+        combined = merged
+        _library.value = withContext(Dispatchers.Default) { LibraryRepository.stateFrom(merged, loading = loading.isNotEmpty(), error = error) }
+        _catalog.value = withContext(Dispatchers.Default) { Catalog.build(merged, meta) }
+        if (changed) {
+            _files.value = merged.files
+            _tree.value = withContext(Dispatchers.Default) { FolderTree(merged) }
+        }
+    }
+
+    /** Looks up an account's new videos on TMDb in the background; posters appear as they're found. */
+    private suspend fun match(email: String, library: LibrarySnapshot, metadataStore: MetadataStore) {
+        if (BuildConfig.TMDB_TOKEN.isBlank()) return
+        val matcher = TitleMatcher(TmdbClient(http, BuildConfig.TMDB_TOKEN))
+        val report: suspend (Metadata) -> Unit = { partial ->
+            metadataStore.save(partial)
+            withContext(Dispatchers.Main) {
+                metadata[email] = partial
+                recompute()
+            }
+        }
+        val before = metadata[email] ?: Metadata(version = Metadata.VERSION)
+        android.util.Log.i("Megh", "matching: ${library.files.count { it.isVideo && it.id !in before.files }} new videos")
+        val done = try {
+            matcher.refreshStale(matcher.matchNew(library, before, report), report)
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            android.util.Log.w("Megh", "matching failed", e)
+            return
+        }
+        android.util.Log.i("Megh", "matching done: ${done.files.values.count { it != null }} matched, ${done.files.values.count { it == null }} not")
+        withContext(Dispatchers.IO) { metadataStore.save(done) }
+        metadata[email] = done
+        recompute()
+    }
+
+    /**
+     * Marks [files] as watched (they leave Continue watching and get a ✓) or
+     * unwatched (forgotten: no progress, no ✓). Saved with each file's account.
+     */
+    fun setWatched(files: List<DriveFile>, watched: Boolean) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                files.groupBy { it.account ?: _email.value }.forEach { (email, theirs) ->
+                    val history = WatchHistory(getApplication(), email ?: return@forEach)
+                    if (watched) {
+                        val now = System.currentTimeMillis()
+                        theirs.forEach { f ->
+                            // Without a known length, any length works: position = length means finished.
+                            val length = f.videoMediaMetadata?.durationMillis?.toLongOrNull()?.takeIf { it > 0 } ?: 1L
+                            history.save(f.id, WatchEntry(length, length, now))
+                        }
+                    } else {
+                        history.forget(theirs.map { it.id })
+                    }
+                }
+            }
+            refreshWatching()
+        }
+    }
+
+    /** "Wrong match?": TMDb's other candidates for a title. */
+    suspend fun candidates(kind: TitleKind, query: String): List<SearchResult> = withContext(Dispatchers.IO) {
+        if (BuildConfig.TMDB_TOKEN.isBlank()) return@withContext emptyList()
+        runCatching { TmdbClient(http, BuildConfig.TMDB_TOKEN).search(kind, query) }.getOrDefault(emptyList())
+    }
+
+    /**
+     * Puts [files] under the chosen TMDb title (or, with null, among the
+     * unrecognised), and remembers that it was chosen by hand. Saved with
+     * the account each file belongs to.
+     */
+    fun rematch(files: List<DriveFile>, kind: TitleKind, choice: SearchResult?) {
+        viewModelScope.launch {
+            val info = if (choice != null) {
+                // Offline: leave the match as it was.
+                withContext(Dispatchers.IO) { runCatching { TmdbClient(http, BuildConfig.TMDB_TOKEN).details(kind, choice.id) }.getOrNull() }
+                    ?: return@launch
+            } else {
+                null
+            }
+            files.groupBy { it.account ?: _email.value }.forEach { (email, theirs) ->
+                if (email == null) return@forEach
+                val meta = metadata[email] ?: return@forEach
+                val updated = if (choice == null || info == null) {
+                    meta.copy(files = meta.files + theirs.associate { it.id to null })
+                } else {
+                    meta.copy(
+                        files = meta.files + theirs.associate { f ->
+                            val old = meta.files[f.id]
+                            f.id to FileMatch(kind, choice.id, old?.season, old?.episode, manual = true)
+                        },
+                        titles = meta.titles + (info.key to info),
+                    )
+                }
+                metadata[email] = updated
+                withContext(Dispatchers.IO) { MetadataStore(getApplication(), email).save(updated) }
+            }
+            recompute()
+        }
+    }
+
+    companion object {
+        /** The [view] that combines every account. */
+        const val ALL = "*"
+
+        private const val REFRESH_EVERY_MS = 30 * 60_000L
+
+        private const val KEY_SELECTED = "selected_account"
+        private const val KEY_SIGNED_IN_AT = "signed_in_at"
+
+        /**
+         * Called after a sign-in: Home switches to [email] when it next shows,
+         * or stays on all accounts (now including it) if that was on show.
+         */
+        fun showAfterSignIn(context: Context, email: String) {
+            val prefs = context.getSharedPreferences("megh_ui", Context.MODE_PRIVATE)
+            prefs.edit()
+                .putString(KEY_SELECTED, if (prefs.getString(KEY_SELECTED, null) == ALL) ALL else email)
+                .putLong(KEY_SIGNED_IN_AT, System.currentTimeMillis())
+                .apply()
+        }
+    }
+}
