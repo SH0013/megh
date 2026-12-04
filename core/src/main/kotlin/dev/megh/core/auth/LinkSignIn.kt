@@ -157,6 +157,9 @@ class LinkSignIn(
     companion object {
         const val DRIVE_READONLY = "https://www.googleapis.com/auth/drive.readonly"
 
+        /** Megh's own hidden folder in Drive, for watch history shared between TVs. Optional. */
+        const val DRIVE_APPDATA = "https://www.googleapis.com/auth/drive.appdata"
+
         /** No 0/O, 1/I/L: easy to read off a TV and type. */
         internal const val ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
         private const val CODE_LENGTH = 8

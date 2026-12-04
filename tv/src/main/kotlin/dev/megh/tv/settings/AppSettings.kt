@@ -94,9 +94,14 @@ class AppSettings(context: Context) {
         get() = prefs.getString(KEY_AUDIO_LANGUAGE, null)
         set(value) = prefs.edit().putString(KEY_AUDIO_LANGUAGE, value).apply()
 
-    /** Switch the TV to the video's frame rate while it plays (smooth pans; a moment of black at the start). */
+    /**
+     * Switch the TV to the video's frame rate while it plays: smoother pans,
+     * but the TV goes black for a couple of seconds at the start and the end,
+     * as it renegotiates HDMI. Off by default, as on Netflix; a new key, so
+     * the old default (on) doesn't carry over.
+     */
     var matchFrameRate: Boolean
-        get() = prefs.getBoolean(KEY_MATCH_FRAME_RATE, true)
+        get() = prefs.getBoolean(KEY_MATCH_FRAME_RATE, false)
         set(value) = prefs.edit().putBoolean(KEY_MATCH_FRAME_RATE, value).apply()
 
     /** English subtitles start on for films and shows in another language than the audio language (Telugu if unset). */
@@ -138,7 +143,7 @@ class AppSettings(context: Context) {
 
         private const val KEY_RECENT_SEARCHES = "recent_searches"
         private const val KEY_AUDIO_LANGUAGE = "audio_language"
-        private const val KEY_MATCH_FRAME_RATE = "match_frame_rate"
+        private const val KEY_MATCH_FRAME_RATE = "match_frame_rate_v2"
         private const val KEY_ENGLISH_SUBTITLES = "english_subtitles"
         private const val KEY_SUB_SIZE = "subtitle_size"
         private const val KEY_SUB_COLOR = "subtitle_color"

@@ -27,6 +27,8 @@ data class TitleInfo(
     val originalLanguage: String? = null,
     /** Which way of fetching made this; older ones are fetched again ([CURRENT_DETAILS]). */
     val detailsVersion: Int = 0,
+    /** The title's logo (a transparent PNG), shown instead of plain text where there is one. */
+    val logoPath: String? = null,
 ) {
     val key: String get() = keyOf(kind, id)
 
@@ -37,8 +39,8 @@ data class TitleInfo(
     val stale: Boolean get() = originalLanguage == null || detailsVersion < CURRENT_DETAILS
 
     companion object {
-        /** 2: everything in English. */
-        const val CURRENT_DETAILS = 2
+        /** 2: everything in English. 3: with the title's logo. */
+        const val CURRENT_DETAILS = 3
 
         fun keyOf(kind: TitleKind, id: Int) = "${kind.name.lowercase()}:$id"
     }
@@ -75,6 +77,7 @@ object TmdbImages {
     fun poster(path: String?): String? = path?.let { "https://image.tmdb.org/t/p/w342$it" }
     fun backdrop(path: String?): String? = path?.let { "https://image.tmdb.org/t/p/w780$it" }
     fun still(path: String?): String? = path?.let { "https://image.tmdb.org/t/p/w300$it" }
+    fun logo(path: String?): String? = path?.let { "https://image.tmdb.org/t/p/w500$it" }
 }
 
 // --- Wire formats ---
@@ -126,7 +129,18 @@ internal data class Details(
     val genres: List<Genre> = emptyList(),
     val credits: Credits = Credits(),
     val translations: Translations = Translations(),
+    val images: ImagesWire = ImagesWire(),
 )
+
+@Serializable
+internal data class ImageWire(
+    @SerialName("file_path") val filePath: String,
+    @SerialName("iso_639_1") val language: String? = null,
+    @SerialName("vote_average") val votes: Double = 0.0,
+)
+
+@Serializable
+internal data class ImagesWire(val logos: List<ImageWire> = emptyList())
 
 @Serializable
 internal data class EpisodeWire(

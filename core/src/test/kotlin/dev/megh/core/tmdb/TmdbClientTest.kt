@@ -15,13 +15,29 @@ class TmdbClientTest {
 
     @After fun stop() = server.shutdown()
 
-    private fun details(originalLanguage: String, translations: String) = """
+    private fun details(originalLanguage: String, translations: String, logos: String = "") = """
         {"id":80922,"title":"Ranam","original_title":"రణం","original_language":"$originalLanguage",
          "release_date":"2006-02-10","overview":"English overview.","poster_path":"/p.jpg","backdrop_path":"/b.jpg",
          "vote_average":6.2,"runtime":150,"genres":[{"name":"Action"}],
          "credits":{"cast":[{"name":"Gopichand"}]},
-         "translations":{"translations":[$translations]}}
+         "translations":{"translations":[$translations]},
+         "images":{"logos":[$logos]}}
     """.trimIndent()
+
+    @Test
+    fun `the English logo wins, then a wordless one, then the film's own language`() {
+        val telugu = """{"file_path":"/te.png","iso_639_1":"te","vote_average":9.0}"""
+        val wordless = """{"file_path":"/none.png","iso_639_1":null,"vote_average":5.0}"""
+        val english = """{"file_path":"/en.png","iso_639_1":"en","vote_average":1.0}"""
+        server.enqueue(MockResponse().setBody(details("te", "", "$telugu,$wordless,$english")))
+        assertEquals("/en.png", client.details(TitleKind.MOVIE, 1).logoPath)
+        server.enqueue(MockResponse().setBody(details("te", "", "$telugu,$wordless")))
+        assertEquals("/none.png", client.details(TitleKind.MOVIE, 1).logoPath)
+        server.enqueue(MockResponse().setBody(details("te", "", telugu)))
+        assertEquals("/te.png", client.details(TitleKind.MOVIE, 1).logoPath)
+        server.enqueue(MockResponse().setBody(details("te", "")))
+        assertNull(client.details(TitleKind.MOVIE, 1).logoPath)
+    }
 
     @Test
     fun `a Telugu film is titled in Telugu, with English kept`() {

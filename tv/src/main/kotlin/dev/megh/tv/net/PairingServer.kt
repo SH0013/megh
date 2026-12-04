@@ -10,7 +10,7 @@ import javax.net.ssl.SSLServerSocketFactory
 /**
  * LAN-only TLS pairing server. Serves exactly one endpoint: POST /pair.
  *
- * Security per docs/AUTH-PROTOCOL.md:
+ * The retired LAN pairing (docs/AUTH-PROTOCOL.md, in git history). Security:
  * - pairing code: 6 digits, single-use, 5-minute TTL (enforced by caller too)
  * - constant-time code comparison
  * - 3 wrong attempts invalidate the code (user must restart pairing on TV);

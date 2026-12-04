@@ -5,7 +5,7 @@
 
 | Colour | Hex | Use |
 |---|---|---|
-| Night | `#120D2E` | Icon and app background |
+| Night | `#120D2E` | Icon and banner background (the app itself is pure black, for OLED) |
 | Indigo | `#5B3DF5` | Main cloud puff, primary actions |
 | Lilac | `#9A86FF` | Side puffs, focus and accents |
 | White | `#FFFFFF` | Play button, wordmark |

@@ -3,10 +3,19 @@ package dev.megh.core.drive
 import kotlinx.serialization.json.Json
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.RequestBody.Companion.toRequestBody
+import kotlinx.serialization.Serializable
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import java.io.IOException
+
+@Serializable
+internal data class AppDataFile(val id: String)
+
+@Serializable
+internal data class AppDataList(val files: List<AppDataFile> = emptyList())
 
 class DriveApiException(message: String, val code: Int = 0) : IOException(message)
 
@@ -79,6 +88,64 @@ class DriveClient(
             }
             payload
         }
+
+    /** Any request, with one refresh-and-retry on 401; throws on failure, returns the body. */
+    private fun send(build: (token: String) -> Request): String {
+        val used = tokens.accessToken()
+        var response = http.newCall(build(used)).execute()
+        if (response.code == 401) {
+            response.close()
+            response = http.newCall(build(tokens.refresh(rejected = used))).execute()
+        }
+        return response.use {
+            val payload = it.body?.string().orEmpty()
+            if (!it.isSuccessful) throw DriveApiException("Drive API HTTP ${it.code}: $payload", it.code)
+            payload
+        }
+    }
+
+    // --- The app-data folder: a hidden area only Megh sees (scope drive.appdata) ---
+
+    /** The id of the app-data file called [name], or null when there's none yet. */
+    fun findAppData(name: String): String? {
+        val url = "$baseUrl/files".toHttpUrl().newBuilder()
+            .addQueryParameter("spaces", "appDataFolder")
+            .addQueryParameter("q", "name = '${name.replace("'", "\\'")}' and trashed = false")
+            .addQueryParameter("fields", "files(id)")
+            .build()
+        val body = send { token -> request(url, token) }
+        return json.decodeFromString(AppDataList.serializer(), body).files.firstOrNull()?.id
+    }
+
+    fun readAppData(id: String): String {
+        val url = "$baseUrl/files/$id".toHttpUrl().newBuilder().addQueryParameter("alt", "media").build()
+        return send { token -> request(url, token) }
+    }
+
+    /** Creates the app-data file [name] with [content] (JSON); returns its id. */
+    fun createAppData(name: String, content: String): String {
+        val boundary = "megh-" + System.nanoTime()
+        val metadata = """{"name":"${name.replace("\"", "")}","parents":["appDataFolder"]}"""
+        val body = "--$boundary\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n$metadata\r\n" +
+            "--$boundary\r\nContent-Type: application/json\r\n\r\n$content\r\n--$boundary--"
+        val url = "${uploadBase()}/files?uploadType=multipart&fields=id".toHttpUrl()
+        val media = "multipart/related; boundary=$boundary".toMediaType()
+        val result = send { token ->
+            Request.Builder().url(url).header("Authorization", "Bearer $token").post(body.toRequestBody(media)).build()
+        }
+        return json.decodeFromString(AppDataFile.serializer(), result).id
+    }
+
+    fun updateAppData(id: String, content: String) {
+        val url = "${uploadBase()}/files/$id?uploadType=media".toHttpUrl()
+        send { token ->
+            Request.Builder().url(url).header("Authorization", "Bearer $token")
+                .patch(content.toRequestBody("application/json".toMediaType())).build()
+        }
+    }
+
+    /** The upload host for this API base ("…/drive/v3" → "…/upload/drive/v3"). */
+    private fun uploadBase(): String = baseUrl.replace("/drive/v3", "/upload/drive/v3")
 
     private fun request(url: HttpUrl, token: String): Request =
         Request.Builder()

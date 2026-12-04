@@ -5,6 +5,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -56,7 +58,13 @@ import dev.megh.tv.ui.theme.MeghColors
 
 val VideoCardWidth = 200.dp
 val PhotoCardWidth = 148.dp
-private val CardShape = RoundedCornerShape(10.dp)
+/** Softer than square, tighter than a pill: cards and buttons share one rounding family. */
+private val CardShape = RoundedCornerShape(8.dp)
+private val ButtonShape = RoundedCornerShape(10.dp)
+
+/** Menus and pickers: a rounded, slightly translucent panel over the page. */
+private val PanelShape = RoundedCornerShape(18.dp)
+private val PanelColor = Color(0xF2181818)
 
 /** Longest side asked of Drive for card thumbnails; sharp on a 4K stick, small to fetch. */
 const val THUMB_PX = 640
@@ -118,7 +126,7 @@ fun Icon(@DrawableRes icon: Int, size: Dp = 24.dp, modifier: Modifier = Modifier
 
 private val focusBorder
     @Composable get() = ClickableSurfaceDefaults.border(
-        focusedBorder = Border(androidx.compose.foundation.BorderStroke(2.dp, MeghColors.Focus), shape = CardShape),
+        focusedBorder = Border(androidx.compose.foundation.BorderStroke(3.dp, MeghColors.Focus), shape = CardShape),
     )
 
 /** Holds the last tile clicked, so Back can return focus to it. */
@@ -132,7 +140,13 @@ val LocalReturnFocus = compositionLocalOf { ReturnFocus() }
 val LocalCardMenu = compositionLocalOf<(() -> Unit)?> { null }
 
 /** What a card's menu is about: a film or show, or just files. */
-data class CardTarget(val label: String, val files: List<DriveFile>, val title: dev.megh.core.media.Title? = null)
+data class CardTarget(
+    val label: String,
+    val files: List<DriveFile>,
+    val title: dev.megh.core.media.Title? = null,
+    /** Extra actions shown first, label to action (a title page's "Play this copy" choices). */
+    val actions: List<Pair<String, () -> Unit>> = emptyList(),
+)
 
 /** Opens the menu for a card; the app provides it. */
 val LocalCardOpener = compositionLocalOf<((CardTarget) -> Unit)?> { null }
@@ -158,17 +172,24 @@ fun CardMenu(
     onShowInFolder: (() -> Unit)?,
     onWrongMatch: (() -> Unit)?,
     onDismiss: () -> Unit,
+    actions: List<Pair<String, () -> Unit>> = emptyList(),
 ) {
     val first = remember { FocusRequester() }
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
         Surface(
-            shape = androidx.tv.material3.SurfaceDefaults.shape,
-            colors = androidx.tv.material3.SurfaceDefaults.colors(containerColor = MeghColors.Surface, contentColor = MeghColors.Text),
+            shape = PanelShape,
+            colors = androidx.tv.material3.SurfaceDefaults.colors(containerColor = PanelColor, contentColor = MeghColors.Text),
         ) {
-            Column(Modifier.padding(24.dp).width(380.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(Modifier.padding(28.dp).width(440.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(title, style = MaterialTheme.typography.headlineSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 Spacer(Modifier.height(4.dp))
-                MeghButton(onClick = { onWatched(!watched); onDismiss() }, modifier = Modifier.fillMaxWidth().focusRequester(first)) {
+                actions.forEachIndexed { i, (label, action) ->
+                    MeghButton(
+                        onClick = { onDismiss(); action() },
+                        modifier = Modifier.fillMaxWidth().let { if (i == 0) it.focusRequester(first) else it },
+                    ) { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                }
+                MeghButton(onClick = { onWatched(!watched); onDismiss() }, modifier = Modifier.fillMaxWidth().let { if (actions.isEmpty()) it.focusRequester(first) else it }) {
                     Text(if (watched) "Mark as unwatched" else "Mark as watched")
                 }
                 if (inProgress && onRemoveFromContinue != null) {
@@ -184,6 +205,144 @@ fun CardMenu(
         }
     }
     androidx.compose.runtime.LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+}
+
+/** How far a row's cards start from the page edge (inside the content area). */
+val RowStart = 48.dp
+
+/** Room left of the first card for its focus lift and ring, inside the row's clip. */
+private val RowLiftRoom = 10.dp
+
+/**
+ * A row of cards, Netflix-style: the focused card sits at the row's left edge,
+ * and cards before it are cut off cleanly there, not left as a sliver.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+fun CardRow(
+    modifier: Modifier = Modifier,
+    state: androidx.compose.foundation.lazy.LazyListState = androidx.compose.foundation.lazy.rememberLazyListState(),
+    spacing: Dp = 16.dp,
+    content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit,
+) {
+    val liftPx = with(androidx.compose.ui.platform.LocalDensity.current) { RowLiftRoom.toPx() }
+    val pin = remember(liftPx) { PinToStart(liftPx) }
+    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides pin) {
+        androidx.compose.foundation.lazy.LazyRow(
+            // Lazy rows clip to their bounds: starting them here is what hides the previous card.
+            modifier = modifier.padding(start = RowStart - RowLiftRoom),
+            state = state,
+            contentPadding = PaddingValues(start = RowLiftRoom, end = RowStart, top = 10.dp, bottom = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(spacing),
+            content = content,
+        )
+    }
+}
+
+/**
+ * Scrolls only what's needed to bring something fully into view, and nothing
+ * when it already is: the TV default keeps focus mid-screen, which cut page
+ * headings and logos off the top of pages that fit.
+ */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+object OnlyWhenNeeded : androidx.compose.foundation.gestures.BringIntoViewSpec {
+    // Already fully in view: stay. Otherwise bring it to the top, as Netflix moves rows up.
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float =
+        if (offset >= 0 && offset + size <= containerSize) 0f else offset
+}
+
+/** Scrolls so the focused card starts at the row's start. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+private class PinToStart(private val startPx: Float) : androidx.compose.foundation.gestures.BringIntoViewSpec {
+    override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float = offset - startPx
+}
+
+/**
+ * "Marked as watched · Undo": a rounded bar at the bottom for a few seconds
+ * after a change that can be taken back. Undo takes focus so one press
+ * reverses it; Back or waiting puts it away.
+ */
+@Composable
+fun UndoBar(label: String, onUndo: () -> Unit, onDismiss: () -> Unit, modifier: Modifier = Modifier) {
+    val undo = remember { FocusRequester() }
+    Row(
+        modifier
+            .clip(PanelShape)
+            .background(PanelColor)
+            .border(1.dp, Color(0x26FFFFFF), PanelShape)
+            .padding(start = 28.dp, end = 12.dp, top = 10.dp, bottom = 10.dp)
+            .onKeyEvent { e ->
+                val back = e.key == Key.Back && e.type == KeyEventType.KeyUp
+                if (back) onDismiss()
+                back
+            },
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(20.dp),
+    ) {
+        Text(label, style = MaterialTheme.typography.titleMedium)
+        MeghButton(onClick = onUndo, modifier = Modifier.focusRequester(undo)) { Text("Undo") }
+    }
+    androidx.compose.runtime.LaunchedEffect(label) {
+        repeat(5) {
+            if (runCatching { undo.requestFocus() }.isSuccess) return@repeat
+            kotlinx.coroutines.delay(50)
+        }
+        kotlinx.coroutines.delay(8_000)
+        onDismiss()
+    }
+}
+
+/** One choice in an [OptionPanel]: its value, what it says, and how many titles it has. */
+data class Choice<T>(val value: T, val label: String, val count: Int? = null)
+
+/**
+ * A list to pick from with one press, as Netflix's Genres menu: opens on the
+ * current choice, shows how many titles each has, closes on a pick or Back.
+ */
+@Composable
+fun <T> OptionPanel(title: String, choices: List<Choice<T>>, selected: T, onPick: (T) -> Unit, onDismiss: () -> Unit) {
+    val current = remember { FocusRequester() }
+    val list = androidx.compose.foundation.lazy.rememberLazyListState(
+        initialFirstVisibleItemIndex = (choices.indexOfFirst { it.value == selected } - 3).coerceAtLeast(0),
+    )
+    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = PanelShape,
+            colors = androidx.tv.material3.SurfaceDefaults.colors(containerColor = PanelColor, contentColor = MeghColors.Text),
+        ) {
+            Column(Modifier.padding(vertical = 28.dp).width(480.dp)) {
+                Text(title, style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(horizontal = 24.dp))
+                Spacer(Modifier.height(12.dp))
+                androidx.compose.foundation.lazy.LazyColumn(
+                    state = list,
+                    modifier = Modifier.heightIn(max = 400.dp),
+                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    items(choices.size) { i ->
+                        val choice = choices[i]
+                        val isSelected = choice.value == selected
+                        MeghButton(
+                            onClick = { onPick(choice.value); onDismiss() },
+                            modifier = Modifier.fillMaxWidth().let { if (isSelected) it.focusRequester(current) else it },
+                        ) {
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(if (isSelected) "✓  ${choice.label}" else choice.label, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                choice.count?.let { Text(it.toString(), style = MaterialTheme.typography.bodySmall) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        // The list may need a frame to lay out the chosen row.
+        repeat(5) {
+            if (runCatching { current.requestFocus() }.isSuccess) return@LaunchedEffect
+            kotlinx.coroutines.delay(50)
+        }
+    }
 }
 
 /** A rounded image tile that lifts on focus, with an optional caption below. */
@@ -223,7 +382,7 @@ fun Tile(
                     open
                 },
             shape = ClickableSurfaceDefaults.shape(CardShape),
-            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.08f),
+            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.1f),
             border = focusBorder,
             colors = ClickableSurfaceDefaults.colors(
                 containerColor = MeghColors.Surface,
@@ -297,15 +456,27 @@ fun MeghButton(onClick: () -> Unit, modifier: Modifier = Modifier, content: @Com
             onClick()
         },
         modifier = modifier.focusRequester(self),
-        shape = ButtonDefaults.shape(RoundedCornerShape(6.dp)),
-        scale = ButtonDefaults.scale(focusedScale = 1.04f),
+        shape = ButtonDefaults.shape(ButtonShape),
+        scale = ButtonDefaults.scale(focusedScale = 1.06f),
+        // A soft white halo on the focused button: it reads as lit, not just recoloured.
+        glow = ButtonDefaults.glow(focusedGlow = androidx.tv.material3.Glow(Color.White.copy(alpha = 0.28f), 14.dp)),
+        // A hairline at rest keeps buttons crisp over bright pictures.
+        border = ButtonDefaults.border(
+            border = Border(androidx.compose.foundation.BorderStroke(1.dp, Color(0x26FFFFFF)), shape = ButtonShape),
+            focusedBorder = Border.None,
+        ),
+        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 11.dp),
         colors = ButtonDefaults.colors(
             containerColor = MeghColors.Button,
             contentColor = MeghColors.Text,
             focusedContainerColor = Color.White,
             focusedContentColor = Color.Black,
         ),
-    ) { content() }
+    ) {
+        androidx.compose.runtime.CompositionLocalProvider(
+            androidx.tv.material3.LocalTextStyle provides MaterialTheme.typography.labelLarge,
+        ) { content() }
+    }
 }
 
 /** A calm full-screen message with one thing to do. */

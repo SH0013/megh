@@ -26,6 +26,7 @@ import dev.megh.tv.library.LibraryState
 import dev.megh.tv.library.MetadataStore
 import dev.megh.tv.library.TitleMatcher
 import dev.megh.tv.library.WatchHistory
+import dev.megh.tv.library.WatchSyncer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -210,7 +211,23 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * TMDb for anything new. [quietly]: a background refresh of what's on
      * screen, so the saved copies aren't shown again first.
      */
+    /**
+     * Brings this account's watch history in line with its other TVs (see
+     * [WatchSyncer]), then shows the result. In the background; quietly does
+     * nothing when offline or when the account was signed in before sync.
+     */
+    fun syncWatchHistory(email: String) {
+        viewModelScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                WatchSyncer.sync(getApplication(), email, DriveClient(http, TvTokenProvider(store, OAuthClients.refresher(http), email)))
+            }
+            if (result == WatchSyncer.Result.SYNCED) refreshWatching()
+        }
+    }
+
     private suspend fun load(email: String, tokens: TvTokenProvider, quietly: Boolean = false) {
+        // Watch history from the account's other TVs, alongside the library.
+        syncWatchHistory(email)
         val metadataStore = MetadataStore(getApplication(), email)
         if (!quietly) {
             metadata[email] = withContext(Dispatchers.IO) { metadataStore.load() }
@@ -287,7 +304,42 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * Marks [files] as watched (they leave Continue watching and get a ✓) or
      * unwatched (forgotten: no progress, no ✓). Saved with each file's account.
      */
-    fun setWatched(files: List<DriveFile>, watched: Boolean) {
+    /** The last change that can be taken back ("Marked as watched · Undo"); null when none. */
+    data class Undo(val label: String, val revert: () -> Unit)
+
+    private val _undo = MutableStateFlow<Undo?>(null)
+    val undo: StateFlow<Undo?> = _undo.asStateFlow()
+
+    fun dismissUndo() {
+        _undo.value = null
+    }
+
+    /**
+     * Marks [files] watched or not, and offers to undo it: what each file had
+     * before (a resume point, or nothing) is put back exactly.
+     */
+    fun setWatched(files: List<DriveFile>, watched: Boolean, label: String = if (watched) "Marked as watched" else "Marked as not watched") {
+        val before = files.associate { it to _watch.value[it.id] }
+        applyWatched(files, watched)
+        _undo.value = Undo(label) { restore(before) }
+    }
+
+    private fun restore(before: Map<DriveFile, WatchEntry?>) {
+        _undo.value = null
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                before.entries.groupBy { it.key.account ?: _email.value }.forEach { (email, entries) ->
+                    val history = WatchHistory(getApplication(), email ?: return@forEach)
+                    entries.forEach { (file, entry) -> if (entry != null) history.save(file.id, entry.copy(updatedAt = System.currentTimeMillis())) }
+                    history.forget(entries.filter { it.value == null }.map { it.key.id })
+                }
+            }
+            refreshWatching()
+            before.keys.mapNotNull { it.account ?: _email.value }.distinct().forEach(::syncWatchHistory)
+        }
+    }
+
+    private fun applyWatched(files: List<DriveFile>, watched: Boolean) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
                 files.groupBy { it.account ?: _email.value }.forEach { (email, theirs) ->
@@ -305,6 +357,8 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             refreshWatching()
+            // Straight to the account's other TVs.
+            files.mapNotNull { it.account ?: _email.value }.distinct().forEach(::syncWatchHistory)
         }
     }
 

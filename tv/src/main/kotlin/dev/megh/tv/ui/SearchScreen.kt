@@ -184,13 +184,9 @@ fun SearchScreen(
 @Composable
 private fun Section(title: String, content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
     Column {
-        Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 48.dp, bottom = 6.dp))
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = 48.dp, vertical = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            content = content,
-        )
+        Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = RowStart, bottom = 6.dp))
+        // The focused result sits at the row's start, earlier ones cut cleanly (as on Home).
+        CardRow(spacing = 14.dp, content = content)
     }
 }
 

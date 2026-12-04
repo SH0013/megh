@@ -41,6 +41,36 @@ class DriveClientTest {
     fun tearDown() = server.shutdown()
 
     @Test
+    fun `watch history lives in the hidden app-data folder`() {
+        server.enqueue(MockResponse().setBody("""{"files":[]}"""))
+        assertEquals(null, client.findAppData("megh-watch-history.json"))
+        val find = server.takeRequest()
+        assertTrue(find.path!!.contains("spaces=appDataFolder"))
+
+        server.enqueue(MockResponse().setBody("""{"id":"h1"}"""))
+        assertEquals("h1", client.createAppData("megh-watch-history.json", """{"a":1}"""))
+        val create = server.takeRequest()
+        assertEquals("POST", create.method)
+        assertTrue(create.path!!.startsWith("/upload/drive/v3/files?uploadType=multipart"))
+        val body = create.body.readUtf8()
+        assertTrue(body.contains(""""parents":["appDataFolder"]"""))
+        assertTrue(body.contains("""{"a":1}"""))
+
+        server.enqueue(MockResponse().setBody("{}"))
+        client.updateAppData("h1", """{"a":2}""")
+        val update = server.takeRequest()
+        assertEquals("PATCH", update.method)
+        assertEquals("/upload/drive/v3/files/h1?uploadType=media", update.path)
+    }
+
+    @Test
+    fun `a missing permission is reported with its HTTP code`() {
+        server.enqueue(MockResponse().setResponseCode(403).setBody("""{"error":{"message":"insufficient scope"}}"""))
+        val error = runCatching { client.findAppData("x") }.exceptionOrNull() as DriveApiException
+        assertEquals(403, error.code)
+    }
+
+    @Test
     fun `per-file access can't see My Drive's root, which isn't an error`() {
         server.enqueue(MockResponse().setResponseCode(404).setBody("""{"error":{"message":"File not found: root"}}"""))
         assertEquals(null, client.rootFolderId())

@@ -130,12 +130,32 @@ fun SettingsScreen(
                     },
                 )
             }
+            if (accounts.isNotEmpty()) item("sync") {
+                // Accounts signed in before Megh asked for its hidden Drive folder can't sync until signed in again.
+                val results = remember(accounts) { accounts.associateWith { dev.megh.tv.library.WatchSyncer.lastResult(context, it) } }
+                val waiting = results.filterValues { it == dev.megh.tv.library.WatchSyncer.Result.NEEDS_SIGN_IN }.keys
+                val synced = results.count { it.value == dev.megh.tv.library.WatchSyncer.Result.SYNCED }
+                SettingRow(
+                    icon = R.drawable.ic_tv,
+                    title = "Watch history on every TV",
+                    subtitle = when {
+                        waiting.isNotEmpty() -> "To include " + waiting.joinToString { it.substringBefore('@') } + ", choose Add account and sign in with it again"
+                        synced > 0 -> "On · Continue watching follows you to any TV signed in to the same account"
+                        else -> "Checking…"
+                    },
+                    onClick = { if (waiting.isNotEmpty()) onAddAccount() },
+                )
+            }
             item("framerate") {
                 var match by remember { mutableStateOf(settings.matchFrameRate) }
                 SettingRow(
                     icon = R.drawable.ic_tv,
                     title = "Match frame rate",
-                    subtitle = if (match) "On · the TV switches to each film's rate for smooth motion" else "Off · the TV stays at its usual rate",
+                    subtitle = if (match) {
+                        "On · smoother pans; the screen goes black for a moment when a video starts and ends"
+                    } else {
+                        "Off · videos start instantly"
+                    },
                     onClick = {
                         match = !match
                         settings.matchFrameRate = match

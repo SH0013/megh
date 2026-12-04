@@ -47,21 +47,25 @@ Apache-2.0 WITH LLVM-exception.
 
 ## Java/Kotlin libraries
 
-| Library | Used in | License |
-|---|---|---|
-| AndroidX Media3 (ExoPlayer, UI, OkHttp data source) | `tv` | Apache-2.0 |
-| Jetpack Compose, Compose for TV (`tv-material`), Material 3, Activity, Lifecycle | `tv`, `companion` | Apache-2.0 |
-| AndroidX Security Crypto (incl. Tink), Room | `tv` | Apache-2.0 |
-| ZXing core (QR codes) | `tv` | Apache-2.0 |
-| AppAuth for Android (`net.openid:appauth`) | `companion` | Apache-2.0 |
-| OkHttp | all | Apache-2.0 |
-| kotlinx.serialization, Kotlin standard library | all | Apache-2.0 |
-| NanoHTTPD (`org.nanohttpd:nanohttpd`) | `tv` | BSD-3-Clause |
-| Coil (`io.coil-kt:coil`, incl. kotlinx.coroutines, Okio) | `tv` | Apache-2.0 |
-| Material Icons (as vector drawables) | `tv` | Apache-2.0 |
-| Sora typeface, copyright 2019 The Sora Project Authors | `tv`, `companion` | SIL OFL 1.1 (text below the GPL) |
+Every Maven group in `gradle/libs.versions.toml` must appear here
+(`RepoConsistencyTest` fails the build otherwise); exact versions live there.
 
-Exact versions live in `gradle/libs.versions.toml`.
+| Library | Maven group | Used in | License |
+|---|---|---|---|
+| AndroidX Media3 (ExoPlayer, UI, OkHttp data source) | `androidx.media3` | `tv` | Apache-2.0 |
+| Jetpack Compose (UI, Foundation, Material 3) | `androidx.compose`, `androidx.compose.ui`, `androidx.compose.foundation`, `androidx.compose.material3` | `tv`, `companion` | Apache-2.0 |
+| Compose for TV (`tv-material`) | `androidx.tv` | `tv` | Apache-2.0 |
+| Activity, Lifecycle | `androidx.activity`, `androidx.lifecycle` | `tv`, `companion` | Apache-2.0 |
+| AndroidX Security Crypto (incl. Tink) | `androidx.security` | `tv` | Apache-2.0 |
+| ZXing core (QR codes) | `com.google.zxing` | `tv` | Apache-2.0 |
+| AppAuth for Android | `net.openid` | `companion` | Apache-2.0 |
+| OkHttp | `com.squareup.okhttp3` | all | Apache-2.0 |
+| kotlinx.serialization, Kotlin standard library | `org.jetbrains.kotlinx` | all | Apache-2.0 |
+| NanoHTTPD | `org.nanohttpd` | `tv` | BSD-3-Clause |
+| Coil (incl. kotlinx.coroutines, Okio) | `io.coil-kt` | `tv` | Apache-2.0 |
+| Media3 FFmpeg decoder, libmpv (above) | `org.jellyfin.media3`, `dev.jdtech.mpv` | `tv` | GPL-3.0 |
+| Material Icons (as vector drawables) | | `tv` | Apache-2.0 |
+| Sora typeface, copyright 2019 The Sora Project Authors | | `tv`, `companion` | SIL OFL 1.1 (text below the GPL) |
 
 ## Data services
 

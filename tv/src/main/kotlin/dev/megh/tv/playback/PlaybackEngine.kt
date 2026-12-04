@@ -81,6 +81,9 @@ interface PlaybackEngine {
 
         fun onEnded()
 
+        /** The first picture is on screen: the loading screen can go. */
+        fun onFirstFrame() = Unit
+
         /** The video's frame rate, once known, so the TV can switch to match it. */
         fun onVideoFrameRate(fps: Float) = Unit
     }

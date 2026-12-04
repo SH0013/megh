@@ -33,6 +33,8 @@ import androidx.media3.ui.DefaultTrackNameProvider
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
 import dev.megh.core.drive.DriveClient
+import dev.megh.core.media.BytePatch
+import dev.megh.core.media.MkvSeekFix
 import dev.megh.tv.auth.TvTokenProvider
 import dev.megh.tv.settings.SubtitlePosition
 import dev.megh.tv.settings.SubtitleStyle
@@ -85,6 +87,20 @@ class Media3Engine(
     /** Frame samples taken so far: often at first, rarely once the bars are known. */
     private var samples = 0
 
+    /** Drive, signed in: for the player and for reading bits of a file to fix its index. */
+    private val drive = RefreshingHttpDataSourceFactory(DefaultHttpDataSource.Factory().setUserAgent(USER_AGENT), tokens)
+
+    /** Per file URL: bytes laid over it so Media3 finds its skip index (see [MkvSeekFix]). */
+    private val patches = java.util.concurrent.ConcurrentHashMap<String, List<BytePatch>>()
+
+    /** The index fix was looked for in the file playing: once per file. */
+    private var seekFixTried = false
+
+    /** The fix is being worked out, and may reopen the file: hold the loading screen. */
+    private var fixPending = false
+    private var firstFrameShown = false
+    private var playing: android.net.Uri? = null
+
     private val player: ExoPlayer = ExoPlayer.Builder(
         context,
         DefaultRenderersFactory(context)
@@ -93,10 +109,7 @@ class Media3Engine(
         .setLoadControl(loadControl())
         .setMediaSourceFactory(
             DefaultMediaSourceFactory(context).setDataSourceFactory(
-                RefreshingHttpDataSourceFactory(
-                    DefaultHttpDataSource.Factory().setUserAgent(USER_AGENT),
-                    tokens,
-                ),
+                PatchingDataSourceFactory(drive) { uri -> patches[uri.toString()] },
             ),
         )
         .build()
@@ -122,6 +135,19 @@ class Media3Engine(
             }
 
             override fun onVideoSizeChanged(videoSize: VideoSize) = showSubtitles()
+
+            override fun onRenderedFirstFrame() {
+                firstFrameShown = true
+                // While the index fix may still reopen the file, keep the loading screen up.
+                if (!fixPending) listener?.onFirstFrame()
+            }
+
+            override fun onTimelineChanged(timeline: androidx.media3.common.Timeline, reason: Int) {
+                // Known as soon as the file's layout is read, before the first frame.
+                if (timeline.isEmpty) return
+                val window = timeline.getWindow(0, androidx.media3.common.Timeline.Window())
+                if (!window.isPlaceholder && !window.isSeekable && !window.isDynamic) fixSeeking()
+            }
 
             override fun onTracksChanged(tracks: Tracks) {
                 if (!probed && !tracks.isEmpty) {
@@ -192,9 +218,73 @@ class Media3Engine(
         probed = false
         frameRateKnown = false
         recoveries = 0
-        player.setMediaItem(MediaItem.fromUri(DriveClient.mediaUrl(fileId)), startPositionMs)
+        seekFixTried = false
+        fixPending = false
+        firstFrameShown = false
+        val uri = android.net.Uri.parse(DriveClient.mediaUrl(fileId))
+        playing = uri
+        player.setMediaItem(MediaItem.fromUri(uri), startPositionMs)
         player.playWhenReady = false
         player.prepare()
+    }
+
+    /**
+     * The file opened but can't be skipped in. If it's an MKV whose index
+     * Media3 missed (see [MkvSeekFix]), read the few KB that say where the
+     * index is, then reopen at the same spot with the pointer corrected.
+     */
+    private fun fixSeeking() {
+        val uri = playing ?: return
+        if (seekFixTried) return
+        seekFixTried = true
+        fixPending = true
+        // No fix: the frame already shown can come out from behind the loading screen.
+        val settled = {
+            fixPending = false
+            if (firstFrameShown) listener?.onFirstFrame()
+        }
+        Thread({
+            val fix = try {
+                MkvSeekFix.patch(readRange(uri, 0, MkvSeekFix.HEADER_BYTES)) { at, length -> readRange(uri, at, length) }
+            } catch (e: java.io.IOException) {
+                Log.w(TAG, "couldn't read the file to fix skipping: ${e.message}")
+                null
+            }
+            if (fix == null) {
+                Log.i(TAG, "can't skip in this file, and no index fix applies")
+                main.post { if (!released && playing == uri) settled() }
+                return@Thread
+            }
+            main.post {
+                if (released || playing != uri) return@post
+                Log.i(TAG, "file's skip index found via its second table: reopening with it")
+                patches[uri.toString()] = fix
+                val at = player.currentPosition
+                // The reopened file's first frame ends the loading screen.
+                firstFrameShown = false
+                fixPending = false
+                player.setMediaItem(MediaItem.fromUri(uri), at)
+                player.prepare()
+            }
+        }, "megh-seek-fix").start()
+    }
+
+    /** Up to [length] bytes of the Drive file at [position]; blocking, off the main thread. */
+    private fun readRange(uri: android.net.Uri, position: Long, length: Int): ByteArray {
+        val source = drive.createDataSource()
+        try {
+            source.open(androidx.media3.datasource.DataSpec.Builder().setUri(uri).setPosition(position).setLength(length.toLong()).build())
+            val out = java.io.ByteArrayOutputStream(length)
+            val buffer = ByteArray(16 * 1024)
+            while (out.size() < length) {
+                val n = source.read(buffer, 0, minOf(buffer.size, length - out.size()))
+                if (n == C.RESULT_END_OF_INPUT) break
+                out.write(buffer, 0, n)
+            }
+            return out.toByteArray()
+        } finally {
+            source.close()
+        }
     }
 
     override fun play() {

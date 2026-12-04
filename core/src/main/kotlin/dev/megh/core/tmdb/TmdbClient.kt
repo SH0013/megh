@@ -39,9 +39,15 @@ class TmdbClient(
     fun details(kind: TitleKind, id: Int): TitleInfo {
         val url = url("${if (kind == TitleKind.MOVIE) "movie" else "tv"}/$id") {
             addQueryParameter("language", "en-US")
-            addQueryParameter("append_to_response", "credits,translations")
+            addQueryParameter("append_to_response", "credits,translations,images")
+            // Logos only come back in the languages asked for; null is "no text".
+            addQueryParameter("include_image_language", "en,null,te,ta,hi,ml,kn")
         }
         val d = get(url, Details.serializer())
+        // English first (Megh is in English), then wordless, then the film's own language; best rated within each.
+        val logo = listOf("en", null, d.originalLanguage).firstNotNullOfOrNull { lang ->
+            d.images.logos.filter { it.language == lang }.maxByOrNull { it.votes }
+        }
         val local = d.translations.translations.firstOrNull { it.language == preferred }?.data
         val localTitle = (local?.title ?: local?.name)?.takeIf { it.isNotBlank() }
             ?: (d.originalTitle ?: d.originalName)?.takeIf { d.originalLanguage == preferred && it.isNotBlank() }
@@ -61,6 +67,7 @@ class TmdbClient(
             cast = d.credits.cast.take(8).map { it.name },
             originalLanguage = d.originalLanguage,
             detailsVersion = TitleInfo.CURRENT_DETAILS,
+            logoPath = logo?.filePath,
         )
     }
 

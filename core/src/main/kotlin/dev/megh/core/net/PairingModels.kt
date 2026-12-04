@@ -6,7 +6,8 @@ import kotlinx.serialization.Serializable
 
 /**
  * Pairing payloads for the companion → TV token transfer.
- * Wire format matches docs/AUTH-PROTOCOL.md exactly.
+ * Wire format of the retired phone-to-TV LAN pairing (its write-up,
+ * docs/AUTH-PROTOCOL.md, is in git history; sign-in now uses LinkSignIn).
  */
 @Serializable
 data class PairingAccount(

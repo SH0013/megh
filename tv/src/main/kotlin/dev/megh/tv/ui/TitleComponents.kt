@@ -3,8 +3,12 @@ package dev.megh.tv.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
@@ -125,6 +129,8 @@ data class Featured(
     val backdrop: String?,
     /** Drive's frame when TMDb has no picture. */
     val file: DriveFile?,
+    /** The title's logo, shown instead of [title] when TMDb has one. */
+    val logo: String? = null,
 )
 
 fun TitleInfo.featured(file: DriveFile? = null) = Featured(
@@ -134,7 +140,60 @@ fun TitleInfo.featured(file: DriveFile? = null) = Featured(
     overview = overview,
     backdrop = TmdbImages.backdrop(backdropPath),
     file = file,
+    logo = TmdbImages.logo(logoPath),
 )
+
+/**
+ * A title as Netflix shows it: its logo artwork where TMDb has one (left
+ * aligned, at most [height] tall), else the name in large type. The name
+ * stays until the logo has loaded, so nothing jumps.
+ */
+@Composable
+fun TitleArt(name: String, logo: String?, images: ImageLoader?, modifier: Modifier = Modifier, height: androidx.compose.ui.unit.Dp = 96.dp, maxLines: Int = 2) {
+    // 0 loading, 1 shown, 2 too dark to read on black (the name in type instead).
+    var state by remember(logo) { mutableStateOf(0) }
+    // The same height whether it ends up the name or the logo, so nothing below
+    // jumps when the logo arrives (it loads after the page appears).
+    Box(modifier.height(height), contentAlignment = Alignment.BottomStart) {
+        if (state != 1) {
+            Text(name, style = MaterialTheme.typography.displaySmall, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+        }
+        if (logo != null && images != null && state != 2) {
+            AsyncImage(
+                model = logo,
+                imageLoader = images,
+                contentDescription = name,
+                contentScale = ContentScale.Fit,
+                alignment = Alignment.CenterStart,
+                // Invisible until judged, so a dark logo never flashes up.
+                alpha = if (state == 1) 1f else 0f,
+                modifier = Modifier.height(height).fillMaxWidth(),
+                onSuccess = { result ->
+                    val bitmap = (result.result.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
+                    state = if (bitmap != null && tooDarkOnBlack(bitmap)) 2 else 1
+                },
+            )
+        }
+    }
+}
+
+/**
+ * Whether a logo's visible pixels are, on average, too dark to read on Megh's
+ * black (a brown script, say). Looks at a 24×24 sample, so it's quick.
+ */
+private fun tooDarkOnBlack(bitmap: android.graphics.Bitmap): Boolean {
+    val small = android.graphics.Bitmap.createScaledBitmap(bitmap, 24, 24, true)
+    var sum = 0.0
+    var count = 0
+    for (y in 0 until 24) for (x in 0 until 24) {
+        val c = small.getPixel(x, y)
+        if (android.graphics.Color.alpha(c) < 128) continue
+        sum += (0.2126 * android.graphics.Color.red(c) + 0.7152 * android.graphics.Color.green(c) + 0.0722 * android.graphics.Color.blue(c)) / 255
+        count++
+    }
+    if (small !== bitmap) small.recycle()
+    return count > 0 && sum / count < 0.28
+}
 
 fun DriveFile.featured() = Featured(
     title = MediaLabels.title(this),

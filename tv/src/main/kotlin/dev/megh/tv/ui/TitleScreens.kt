@@ -52,15 +52,68 @@ import dev.megh.core.media.WatchFilter
 import dev.megh.tv.settings.next
 import dev.megh.core.media.WatchEntry
 import dev.megh.core.tmdb.SearchResult
+import dev.megh.core.media.SortOrder
 import dev.megh.core.tmdb.TitleKind
 import dev.megh.core.tmdb.TmdbImages
 import dev.megh.tv.R
 import dev.megh.tv.ui.theme.MeghColors
 
+/** "Action · Telugu · 2000s", or [all] when nothing is narrowed: names a filtered grid. */
+fun describe(filter: LibraryFilter, all: String): String = listOfNotNull(
+    filter.actor,
+    filter.genre,
+    filter.language?.let(LibraryQuery::languageName),
+    filter.decade.takeIf { it != Decade.ALL }?.label,
+    filter.watch.takeIf { it != WatchFilter.ALL }?.label,
+).joinToString(" · ").ifEmpty { all }
+
 /**
- * Films or shows as a poster grid, under a bar of sort and filter buttons:
- * each press moves to the next choice, and the count follows.
+ * Genre ▾ · Language ▾ · Year ▾ · Sort ▾ · Watched ▾. Each opens a one-press
+ * list (with how many titles each choice has), not a button to press round.
  */
+@Composable
+fun FilterBar(titles: List<Title>, watch: Map<String, WatchEntry>, filter: LibraryFilter, onFilter: (LibraryFilter) -> Unit, extra: @Composable () -> Unit = {}) {
+    var open by remember { mutableStateOf<String?>(null) }
+    val genres = remember(titles) { LibraryQuery.genres(titles) }
+    val languages = remember(titles) { LibraryQuery.languages(titles) }
+    fun count(f: LibraryFilter) = LibraryQuery.apply(titles, f, watch).size
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(horizontal = 48.dp, vertical = 6.dp)) {
+        item { extra() }
+        item { MeghButton(onClick = { open = "genre" }) { Text((filter.genre ?: "Genres") + "  ▾") } }
+        if (languages.size > 1) item { MeghButton(onClick = { open = "language" }) { Text((filter.language?.let(LibraryQuery::languageName) ?: "Languages") + "  ▾") } }
+        item { MeghButton(onClick = { open = "decade" }) { Text(filter.decade.takeIf { it != Decade.ALL }?.label.orEmpty().ifEmpty { "Year" } + "  ▾") } }
+        item { MeghButton(onClick = { open = "sort" }) { Text("Sort: ${filter.sort.label}  ▾") } }
+        item { MeghButton(onClick = { open = "watch" }) { Text((filter.watch.takeIf { it != WatchFilter.ALL }?.label ?: "Watched or not") + "  ▾") } }
+        if (filter.actor != null) item { MeghButton(onClick = { onFilter(filter.copy(actor = null)) }) { Text("${filter.actor}  ✕") } }
+        if (!filter.isEmpty) item { MeghButton(onClick = { onFilter(LibraryFilter(sort = filter.sort)) }) { Text("Clear") } }
+    }
+    when (open) {
+        "genre" -> OptionPanel(
+            "Genres",
+            listOf(Choice<String?>(null, "All genres", count(filter.copy(genre = null)))) + genres.map { Choice<String?>(it, it, count(filter.copy(genre = it))) },
+            filter.genre, { onFilter(filter.copy(genre = it)) }, { open = null },
+        )
+        "language" -> OptionPanel(
+            "Languages",
+            listOf(Choice<String?>(null, "All languages", count(filter.copy(language = null)))) +
+                languages.map { Choice<String?>(it, LibraryQuery.languageName(it), count(filter.copy(language = it))) },
+            filter.language, { onFilter(filter.copy(language = it)) }, { open = null },
+        )
+        "decade" -> OptionPanel(
+            "Year",
+            Decade.entries.map { Choice(it, if (it == Decade.ALL) "Any year" else it.label, count(filter.copy(decade = it))) },
+            filter.decade, { onFilter(filter.copy(decade = it)) }, { open = null },
+        )
+        "sort" -> OptionPanel("Sort by", SortOrder.entries.map { Choice(it, it.label) }, filter.sort, { onFilter(filter.copy(sort = it)) }, { open = null })
+        "watch" -> OptionPanel(
+            "Watched or not",
+            WatchFilter.entries.map { Choice(it, if (it == WatchFilter.ALL) "Everything" else it.label, count(filter.copy(watch = it))) },
+            filter.watch, { onFilter(filter.copy(watch = it)) }, { open = null },
+        )
+    }
+}
+
+/** Films or shows as a poster grid, under the [FilterBar]; its heading says what's shown. */
 @Composable
 fun PosterGridScreen(
     heading: String,
@@ -73,36 +126,10 @@ fun PosterGridScreen(
     grabFocus: Boolean,
 ) {
     val shown = remember(titles, filter, watch) { LibraryQuery.apply(titles, filter, watch) }
-    val genres = remember(titles) { listOf<String?>(null) + LibraryQuery.genres(titles).take(12) }
-    val languages = remember(titles) { listOf<String?>(null) + LibraryQuery.languages(titles).take(10) }
     val noun = if (titles.firstOrNull() is Title.Series) "show" else "film"
-    val described = listOfNotNull(
-        "${shown.size} ${filter.language?.let(LibraryQuery::languageName).orEmpty()} $noun${if (shown.size == 1) "" else "s"}".replace("  ", " "),
-        filter.genre,
-        filter.decade.takeIf { it != Decade.ALL }?.label,
-        filter.watch.takeIf { it != WatchFilter.ALL }?.label?.lowercase(),
-    ).joinToString(", ")
-    // Focus goes to the first poster when the tab opens; after a filter press it stays on the button.
+    val described = "${shown.size} $noun${if (shown.size == 1) "" else "s"} · ${filter.sort.label}"
     GridPage(heading, described, PosterWidth, grabFocus, header = {
-        LazyRow(
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            contentPadding = PaddingValues(horizontal = 48.dp, vertical = 6.dp),
-        ) {
-            item { MeghButton(onClick = { onFilter(filter.copy(sort = filter.sort.next())) }) { Text("Sort: ${filter.sort.label}") } }
-            item { MeghButton(onClick = { onFilter(filter.copy(genre = genres.after(filter.genre))) }) { Text("Genre: ${filter.genre ?: "All"}") } }
-            if (languages.size > 2) {
-                item {
-                    MeghButton(onClick = { onFilter(filter.copy(language = languages.after(filter.language))) }) {
-                        Text("Language: ${filter.language?.let(LibraryQuery::languageName) ?: "All"}")
-                    }
-                }
-            }
-            item { MeghButton(onClick = { onFilter(filter.copy(decade = filter.decade.next())) }) { Text("Year: ${filter.decade.label}") } }
-            item { MeghButton(onClick = { onFilter(filter.copy(watch = filter.watch.next())) }) { Text("Show: ${filter.watch.label}") } }
-            if (filter != LibraryFilter(sort = filter.sort)) {
-                item { MeghButton(onClick = { onFilter(LibraryFilter(sort = filter.sort)) }) { Text("Clear filters") } }
-            }
-        }
+        FilterBar(titles, watch, filter, onFilter)
     }) { first ->
         if (shown.isEmpty()) {
             item(span = { androidx.compose.foundation.lazy.grid.GridItemSpan(maxLineSpan) }) {
@@ -118,9 +145,6 @@ fun PosterGridScreen(
     }
 }
 
-/** The next item in a list of choices, round and round. */
-private fun <T> List<T>.after(current: T): T = this[(indexOf(current) + 1) % size]
-
 /** A small ✓ on posters of things already watched. */
 @Composable
 fun WatchedMark(modifier: Modifier = Modifier) {
@@ -134,6 +158,7 @@ fun WatchedMark(modifier: Modifier = Modifier) {
  * A film or show's page. Films: Resume / Play from start, and Versions when
  * Drive has more than one copy. Shows: a season picker and its episodes.
  */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun TitleDetailsScreen(
     title: Title,
@@ -154,35 +179,44 @@ fun TitleDetailsScreen(
             Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to MeghColors.Night, 0.5f to Color.Transparent)))
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.45f to Color.Transparent, 1f to MeghColors.Night)))
         }
-        // Scrolls as focus moves down to the cast and More like this.
-        Column(Modifier.fillMaxSize().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(start = 48.dp, top = 48.dp, end = 48.dp, bottom = 48.dp)) {
-            Text(info.displayTitle, style = MaterialTheme.typography.displaySmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth(0.6f))
-            Spacer(Modifier.height(8.dp))
-            Text(info.metaLine(), style = MaterialTheme.typography.bodyMedium, color = MeghColors.TextMuted)
-            if (info.overview.isNotEmpty()) {
-                Spacer(Modifier.height(10.dp))
-                Text(info.overview, style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth(0.55f))
+        // Scrolls as focus moves down to the cast and More like this, but only
+        // as far as needed: the TV's default keeps focus mid-screen, which cut
+        // the logo off the top of a page that fits.
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides OnlyWhenNeeded) {
+        // Text and buttons keep the page margin; rows run edge to edge (with
+        // the margin as padding inside), so a focused card's lift and ring are
+        // never sliced on the left, and cards run off the right edge.
+        Column(Modifier.fillMaxSize().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(top = 48.dp, bottom = 48.dp)) {
+            Column(Modifier.padding(horizontal = RowStart)) {
+                TitleArt(info.displayTitle, TmdbImages.logo(info.logoPath), images, Modifier.fillMaxWidth(0.45f), height = 110.dp)
+                Spacer(Modifier.height(12.dp))
+                Text(info.metaLine(), style = MaterialTheme.typography.bodyMedium, color = MeghColors.TextMuted)
+                if (info.overview.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(info.overview, style = MaterialTheme.typography.bodyMedium, maxLines = 4, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth(0.55f))
+                }
+                if (info.cast.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    Text("Starring " + info.cast.take(4).joinToString(", "), style = MaterialTheme.typography.bodySmall, color = MeghColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth(0.55f))
+                }
+                Spacer(Modifier.height(20.dp))
+                if (title is Title.Film) FilmActions(title, watch, onPlay, onWrongMatch)
             }
-            if (info.cast.isNotEmpty()) {
-                Spacer(Modifier.height(8.dp))
-                Text("Starring " + info.cast.take(4).joinToString(", "), style = MaterialTheme.typography.bodySmall, color = MeghColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth(0.55f))
-            }
-            Spacer(Modifier.height(20.dp))
-            if (title is Title.Film) FilmActions(title, watch, onPlay, onWrongMatch)
             if (info.cast.isNotEmpty()) {
                 // Each name opens everything of theirs in the library.
                 Spacer(Modifier.height(14.dp))
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(vertical = 6.dp)) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(horizontal = RowStart, vertical = 8.dp)) {
                     items(info.cast.take(6)) { name -> MeghButton(onClick = { onOpenPerson(name) }) { Text(name) } }
                 }
             }
             if (similar.isNotEmpty() && title is Title.Film) {
                 Spacer(Modifier.height(14.dp))
-                Text("More like this", style = MaterialTheme.typography.titleMedium)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(vertical = 10.dp)) {
+                Text("More like this", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = RowStart))
+                CardRow(spacing = 14.dp) {
                     items(similar, key = { it.info.key }) { other -> TitlePoster(other, images, { onOpenTitle(other) }) }
                 }
             }
+        }
         }
     }
 }
@@ -198,6 +232,14 @@ private fun FilmActions(film: Title.Film, watch: Map<String, WatchEntry>, onPlay
         ProgressBar(resume.progress, Modifier.width(240.dp).clip(RoundedCornerShape(2.dp)))
         Spacer(Modifier.height(16.dp))
     }
+    // Netflix-style: Play (or Resume) and Play from start up front; which copy,
+    // watched, folder and "Wrong match?" live behind ⋯ More.
+    val openMenu = LocalCardOpener.current
+    val spread = files.mapNotNull { f -> f.account }.distinct().size > 1
+    fun copyLabel(f: DriveFile): String {
+        val where = f.account?.takeIf { spread }?.substringBefore('@')
+        return listOfNotNull(MediaLabels.videoDetails(f), where).joinToString(" · ")
+    }
     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
         MeghButton(onClick = { onPlay(file, resume?.positionMs ?: 0) }, modifier = Modifier.focusRequester(play)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -207,15 +249,35 @@ private fun FilmActions(film: Title.Film, watch: Map<String, WatchEntry>, onPlay
             }
         }
         if (resume != null) MeghButton(onClick = { onPlay(file, 0) }) { Text("Play from start") }
-        if (files.size > 1) {
-            // Best copy first; each press moves to the next one.
-            MeghButton(onClick = { version = (version + 1) % files.size }) {
-                // Which account a copy is in, when they're spread over several.
-                val where = file.account?.takeIf { files.mapNotNull { f -> f.account }.distinct().size > 1 }?.substringBefore('@')
-                Text("Version ${version + 1} of ${files.size}: ${listOfNotNull(MediaLabels.videoDetails(file), where).joinToString(" · ")}")
-            }
+        if (openMenu != null) {
+            MeghButton(onClick = {
+                openMenu(
+                    CardTarget(
+                        film.info.displayTitle,
+                        files,
+                        film,
+                        actions = if (files.size > 1) {
+                            // Best first. Picking one plays it, from where that copy was left.
+                            files.mapIndexed { i, f ->
+                                "▶  " + copyLabel(f) + (if (i == 0) "  (best)" else "") to {
+                                    version = i
+                                    onPlay(f, watch[f.id]?.takeIf { it.resumable }?.positionMs ?: 0)
+                                }
+                            }
+                        } else {
+                            emptyList()
+                        },
+                    ),
+                )
+            }) { Text("⋯  More") }
+        } else {
+            MeghButton(onClick = onWrongMatch) { Text("Wrong match?") }
         }
-        MeghButton(onClick = onWrongMatch) { Text("Wrong match?") }
+    }
+    if (files.size > 1 && version != 0) {
+        // A copy other than the best was picked: say which, quietly.
+        Spacer(Modifier.height(8.dp))
+        Text("Playing copy ${version + 1} of ${files.size}: ${copyLabel(file)}", style = MaterialTheme.typography.bodySmall, color = MeghColors.TextMuted)
     }
     LaunchedEffect(Unit) { runCatching { play.requestFocus() } }
 }
@@ -244,24 +306,33 @@ private fun SeriesPage(series: Title.Series, images: ImageLoader?, watch: Map<St
             Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(0f to MeghColors.Night, 0.5f to Color.Transparent)))
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.3f to Color.Transparent, 1f to MeghColors.Night)))
         }
-        Column(Modifier.fillMaxSize().padding(start = 48.dp, top = 40.dp, end = 48.dp)) {
-            Text(info.displayTitle, style = MaterialTheme.typography.displaySmall, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth(0.6f))
-            Spacer(Modifier.height(6.dp))
-            Text(info.metaLine(), style = MaterialTheme.typography.bodyMedium, color = MeghColors.TextMuted)
-            if (info.overview.isNotEmpty()) {
-                Spacer(Modifier.height(6.dp))
-                Text(info.overview, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth(0.55f))
+        // As on a film's page: text keeps the margin, the season row runs edge to edge.
+        Column(Modifier.fillMaxSize().padding(top = 40.dp)) {
+            Column(Modifier.padding(horizontal = RowStart)) {
+                TitleArt(info.displayTitle, TmdbImages.logo(info.logoPath), images, Modifier.fillMaxWidth(0.4f), height = 80.dp, maxLines = 1)
+                Spacer(Modifier.height(8.dp))
+                Text(info.metaLine(), style = MaterialTheme.typography.bodyMedium, color = MeghColors.TextMuted)
+                if (info.overview.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(info.overview, style = MaterialTheme.typography.bodySmall, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth(0.55f))
+                }
             }
             Spacer(Modifier.height(14.dp))
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(vertical = 4.dp)) {
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(horizontal = RowStart, vertical = 6.dp)) {
                 items(seasons.keys.toList()) { s ->
                     val label = if (s == 0) "Specials" else "Season $s"
                     MeghButton(onClick = { season = s }) { Text(if (s == season) "● $label" else label) }
                 }
-                item { MeghButton(onClick = onWrongMatch) { Text("Wrong match?") } }
+                item {
+                    // Watched, folder and "Wrong match?" behind ⋯ More, as on a film's page.
+                    val openMenu = LocalCardOpener.current
+                    MeghButton(onClick = {
+                        if (openMenu != null) openMenu(CardTarget(info.displayTitle, series.show.episodes.flatMap { it.files }, series)) else onWrongMatch()
+                    }) { Text("⋯  More") }
+                }
             }
             Spacer(Modifier.height(10.dp))
-            LazyColumn(state = list, verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 48.dp), modifier = Modifier.fillMaxWidth(0.8f)) {
+            LazyColumn(state = list, verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(start = RowStart, bottom = 48.dp), modifier = Modifier.fillMaxWidth(0.8f)) {
                 items(episodes, key = { "${it.season}:${it.episode}:${it.best.id}" }) { episode ->
                     val entry = watch[episode.best.id]
                     EpisodeRow(

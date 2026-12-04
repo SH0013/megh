@@ -35,7 +35,12 @@ data class LibraryFilter(
     val language: String? = null,
     val decade: Decade = Decade.ALL,
     val watch: WatchFilter = WatchFilter.ALL,
-)
+    /** Only films and shows with this actor (from a "Your stars" row). */
+    val actor: String? = null,
+) {
+    /** Nothing narrowed: the whole library, only sorted. */
+    val isEmpty: Boolean get() = genre == null && language == null && decade == Decade.ALL && watch == WatchFilter.ALL && actor == null
+}
 
 /** Sorting and narrowing films and shows. Pure, so it's unit-tested. */
 object LibraryQuery {
@@ -46,6 +51,7 @@ object LibraryQuery {
             .filter { filter.language == null || it.info.originalLanguage == filter.language }
             .filter { t -> filter.decade == Decade.ALL || t.info.year?.let { it >= filter.decade.from && it < filter.decade.until } == true }
             .filter { filter.watch == WatchFilter.ALL || state(it, watch) == filter.watch }
+            .filter { filter.actor == null || filter.actor in it.info.cast }
             .sortedWith(
                 when (filter.sort) {
                     SortOrder.TITLE -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.info.displayTitle }

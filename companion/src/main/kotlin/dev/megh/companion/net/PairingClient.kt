@@ -25,7 +25,7 @@ sealed interface PairingResult {
 }
 
 /**
- * The phone's side of docs/AUTH-PROTOCOL.md. Identity is the pinned
+ * The phone's side of the retired LAN pairing (docs/AUTH-PROTOCOL.md, in git history). Identity is the pinned
  * certificate, not DNS (a TV has no DNS name). Blocking: call off the main
  * thread.
  */

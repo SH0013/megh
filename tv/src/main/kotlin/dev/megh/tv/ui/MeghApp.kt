@@ -47,6 +47,8 @@ import dev.megh.core.drive.MediaLabels
 import dev.megh.core.media.FolderTree
 import dev.megh.core.media.Title
 import dev.megh.core.tmdb.TitleKind
+import dev.megh.core.tmdb.TmdbImages
+import androidx.compose.ui.graphics.graphicsLayer
 import dev.megh.tv.BuildConfig
 import dev.megh.tv.R
 import dev.megh.tv.library.LibraryState
@@ -72,6 +74,8 @@ private sealed interface Page {
     data class TitlePage(val key: String) : Page
     data class WrongMatch(val key: String) : Page
     data class Person(val name: String) : Page
+    /** Every film ([shows] false) or show, filtered and sorted; opened from the rows. */
+    data class Grid(val shows: Boolean, val filter: dev.megh.core.media.LibraryFilter) : Page
 }
 
 @Composable
@@ -118,8 +122,8 @@ private fun Shell(
     val tree by vm.tree.collectAsState()
     val view by vm.view.collectAsState()
     val settings = remember { AppSettings(context) }
-    var moviesFilter by remember { mutableStateOf(settings.libraryFilter("movies")) }
-    var showsFilter by remember { mutableStateOf(settings.libraryFilter("shows")) }
+    val films = remember(catalog) { catalog.movies.map { Title.Film(it) } }
+    val shows = remember(catalog) { catalog.shows.map { Title.Series(it) } }
     var tabName by rememberSaveable { mutableStateOf(Tab.HOME.name) }
     val tab = Tab.valueOf(tabName)
     val pages = remember { mutableStateListOf<Page>() }
@@ -148,12 +152,14 @@ private fun Shell(
             // A special has no TMDb name: its file's cleaned-up name says what it is.
             val episodeName = episode?.let { if (it.isSpecial) it.name else it.info?.name }?.takeIf { it.isNotBlank() }
             val name = listOfNotNull(title.info.displayTitle, episode?.label, episodeName)
-            PlayerActivity.Item(file, name.joinToString(" · "), title.info.originalLanguage, title.info.key)
+            // The show's backdrop (the same picture Home shows, so it's cached): an episode still is too small to fill the screen.
+            PlayerActivity.Item(file, name.joinToString(" · "), title.info.originalLanguage, title.info.key, TmdbImages.backdrop(title.info.backdropPath))
         }
         is Title.Film -> PlayerActivity.Item(
             file,
             title.info.displayTitle + (title.info.year?.let { " ($it)" } ?: ""),
             title.info.originalLanguage,
+            backdrop = TmdbImages.backdrop(title.info.backdropPath),
         )
         null -> PlayerActivity.Item(file)
     }
@@ -215,7 +221,7 @@ private fun Shell(
             watched = videos.isNotEmpty() && entries.all { it?.finished == true },
             inProgress = entries.any { it?.resumable == true },
             onWatched = { vm.setWatched(videos, it) },
-            onRemoveFromContinue = { vm.setWatched(target.files.filter { watch[it.id]?.resumable == true }, false) },
+            onRemoveFromContinue = { vm.setWatched(target.files.filter { watch[it.id]?.resumable == true }, false, "Removed from Continue watching") },
             onShowInFolder = tree?.let { t -> { push(Page.Browse(t.folderOf(target.files.first()))) } },
             onWrongMatch = when {
                 target.title != null -> ({ push(Page.WrongMatch(target.title.info.key)) })
@@ -223,6 +229,7 @@ private fun Shell(
                 else -> null
             },
             onDismiss = { menuTarget = null },
+            actions = target.actions,
         )
     }
 
@@ -237,7 +244,8 @@ private fun Shell(
                     // Left from the content lands on the current tab, not the nearest icon.
                     .focusRestorer(currentTab)
                     .focusGroup()
-                    .padding(12.dp),
+                    // Clear of the edge: many TVs trim (overscan) the outer few percent.
+                    .padding(start = 28.dp, end = 12.dp, top = 12.dp, bottom = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterVertically),
             ) {
                 if (value == DrawerValue.Open) MeghLogo(Modifier.padding(start = 8.dp, bottom = 16.dp), markSize = 30.dp)
@@ -266,7 +274,7 @@ private fun Shell(
             }
         },
     ) {
-        Box(Modifier.fillMaxSize().padding(start = 72.dp)) {
+        Box(Modifier.fillMaxSize().padding(start = 88.dp)) {
             val covered = pages.isNotEmpty()
             Box(
                 Modifier
@@ -296,20 +304,14 @@ private fun Shell(
                     tab == Tab.MOVIES -> if (catalog.movies.isEmpty()) {
                         MessageScreen("No films yet", "Films appear here as Megh recognises them. Everything else is in Folders.")
                     } else {
-                        val films = remember(catalog) { catalog.movies.map { Title.Film(it) } }
-                        PosterGridScreen("Movies", films, images, watch, moviesFilter, {
-                            moviesFilter = it
-                            settings.setLibraryFilter("movies", it)
-                        }, ::openTitle, active)
+                        val rows = remember(films, watch) { dev.megh.core.media.LibraryRows.build(films, watch) }
+                        BrowseRowsScreen("Movies", "All films", films, rows, images, watch, ::openTitle, { push(Page.Grid(false, it)) }, active)
                     }
                     tab == Tab.SHOWS -> if (catalog.shows.isEmpty()) {
                         MessageScreen("No TV shows yet", "Episodes named like \"Show S01E02\" appear here, grouped by season.")
                     } else {
-                        val shows = remember(catalog) { catalog.shows.map { Title.Series(it) } }
-                        PosterGridScreen("TV Shows", shows, images, watch, showsFilter, {
-                            showsFilter = it
-                            settings.setLibraryFilter("shows", it)
-                        }, ::openTitle, active)
+                        val rows = remember(shows, watch) { dev.megh.core.media.LibraryRows.build(shows, watch, maxActors = 4, maxGenres = 4) }
+                        BrowseRowsScreen("TV Shows", "All shows", shows, rows, images, watch, ::openTitle, { push(Page.Grid(true, it)) }, active)
                     }
                     tab == Tab.FOLDERS -> tree?.let { FolderBrowser(it, null) } ?: LoadingScreen()
                     tab == Tab.SEARCH -> {
@@ -341,9 +343,17 @@ private fun Shell(
             pages.forEachIndexed { index, page ->
                 val enter = remember(page) { FocusRequester() }
                 var holdsFocus by remember(page) { mutableStateOf(false) }
+                // Pages ease in (a short fade and slide from the right), as on Netflix, rather than cutting in.
+                val appear = remember(page) { androidx.compose.animation.core.Animatable(0f) }
+                LaunchedEffect(page) { appear.animateTo(1f, androidx.compose.animation.core.tween(220)) }
+                val slidePx = with(androidx.compose.ui.platform.LocalDensity.current) { 36.dp.toPx() }
                 Box(
                     Modifier
                         .fillMaxSize()
+                        .graphicsLayer {
+                            alpha = appear.value
+                            translationX = (1f - appear.value) * slidePx
+                        }
                         .background(MeghColors.Night)
                         // Only the top page holds focus in; a lower one must let it go
                         // to the page just opened over it.
@@ -379,6 +389,17 @@ private fun Shell(
                             ) { push(Page.WrongMatch(page.key)) }
                         }
                         is Page.Person -> PersonScreen(page.name, catalog, images, ::openTitle)
+                        is Page.Grid -> PosterGridScreen(
+                            heading = describe(page.filter, if (page.shows) "All shows" else "All films"),
+                            titles = if (page.shows) shows else films,
+                            images = images,
+                            watch = watch,
+                            filter = page.filter,
+                            // A new filter replaces this page's, so Back still returns to the rows.
+                            onFilter = { f -> pages.indexOf(page).takeIf { it >= 0 }?.let { pages[it] = page.copy(filter = f) } },
+                            onOpen = ::openTitle,
+                            grabFocus = true,
+                        )
                         is Page.WrongMatch -> {
                             val title = catalog.title(page.key)
                             val file = page.key.removePrefix("file:").takeIf { page.key.startsWith("file:") }
@@ -399,6 +420,17 @@ private fun Shell(
                     }
                 }
             }
+            // "Marked as watched · Undo": the last change, for a few seconds.
+            val undo by vm.undo.collectAsState()
+            undo?.let { u -> androidx.compose.runtime.key(u) {
+                fun back() = runCatching { returnFocus.lastClicked?.requestFocus() }
+                UndoBar(
+                    label = u.label,
+                    onUndo = { u.revert(); back() },
+                    onDismiss = { vm.dismissUndo(); back() },
+                    modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 40.dp),
+                )
+            } }
         }
     }
     }

@@ -159,13 +159,15 @@ class PlayerActivity : ComponentActivity(), PlaybackEngine.Listener {
      * the title's original language (for English subtitles) and the show it
      * belongs to (for remembering tracks per show).
      */
-    enum class PlayerButton { PREVIOUS, SUBTITLES, TRACKS, NEXT }
+    enum class PlayerButton { PREVIOUS, SUBTITLES, AUDIO, NEXT }
 
     data class Item(
         val file: DriveFile,
         val title: String? = null,
         val originalLanguage: String? = null,
         val showKey: String? = null,
+        /** A picture for the loading screen: the episode's still or the title's backdrop (TMDb). */
+        val backdrop: String? = null,
     )
 
     private lateinit var container: FrameLayout
@@ -213,10 +215,30 @@ class PlayerActivity : ComponentActivity(), PlaybackEngine.Listener {
     private var controlsNonce by mutableIntStateOf(0)
     private var controlsVisible by mutableStateOf(true)
     private var tracksOpen by mutableStateOf(false)
+
+    /** Which list the side panel shows: subtitles (with their style) or audio. */
+    private var panelKind by mutableStateOf(TrackKind.SUBTITLE)
+
+    /** The audio playing ("Telugu") and how many tracks there are; refreshed by the overlay. */
+    private var audioNow by mutableStateOf<String?>(null)
+    private var audioCount by mutableIntStateOf(0)
+
+    private fun openPanel(kind: TrackKind) {
+        panelKind = kind
+        onButtons = false
+        tracksOpen = true
+    }
     private var failure by mutableStateOf<Pair<String, String>?>(null)
     private var engineGeneration by mutableIntStateOf(0)
     private val settings by lazy { AppSettings(this) }
     private var modeSwitchAt = 0L
+
+    /** A picture is on screen; until then the loading screen covers the black. */
+    private var started by mutableStateOf(false)
+
+    override fun onFirstFrame() {
+        started = true
+    }
 
     /** On the button row under the bar, and which button. */
     private var onButtons by mutableStateOf(false)
@@ -284,6 +306,13 @@ class PlayerActivity : ComponentActivity(), PlaybackEngine.Listener {
         handler.removeCallbacks(commitSeek)
         handler.removeCallbacks(endSeek)
         saveProgress()
+        // Where this was left, to the account's other TVs (after the save, on the same thread).
+        intent.getStringExtra(EXTRA_EMAIL)?.let { email ->
+            if (::tokens.isInitialized) {
+                val client = dev.megh.core.drive.DriveClient(OkHttpClient(), tokens)
+                saver.execute { dev.megh.tv.library.WatchSyncer.sync(applicationContext, email, client) }
+            }
+        }
         engine?.let {
             resumePositionMs = it.positionMs()
             resumeBackend = it.backend
@@ -611,10 +640,11 @@ class PlayerActivity : ComponentActivity(), PlaybackEngine.Listener {
                 }
                 return super.dispatchKeyEvent(event)
             }
+            // ▲ and Menu open the subtitles list (the one reached for most); the audio key, audio.
             KeyEvent.KEYCODE_DPAD_UP,
             KeyEvent.KEYCODE_MENU,
-            KeyEvent.KEYCODE_MEDIA_AUDIO_TRACK,
-            -> if (once) tracksOpen = true
+            -> if (once) openPanel(if (subtitlesNow != null) TrackKind.SUBTITLE else TrackKind.AUDIO)
+            KeyEvent.KEYCODE_MEDIA_AUDIO_TRACK -> if (once) openPanel(TrackKind.AUDIO)
             KeyEvent.KEYCODE_CAPTIONS -> if (once) toggleSubtitles(current)
             KeyEvent.KEYCODE_MEDIA_NEXT -> if (once && upNext.isNotEmpty()) playNext()
             KeyEvent.KEYCODE_MEDIA_PREVIOUS -> if (once) playPrevious()
@@ -623,7 +653,7 @@ class PlayerActivity : ComponentActivity(), PlaybackEngine.Listener {
                 val buttons = buttons()
                 if (buttons.isNotEmpty()) {
                     onButtons = true
-                    selectedButton = if (PlayerButton.SUBTITLES in buttons) PlayerButton.SUBTITLES else PlayerButton.TRACKS
+                    selectedButton = if (PlayerButton.SUBTITLES in buttons) PlayerButton.SUBTITLES else buttons.first()
                 }
                 showControls()
             }
@@ -707,17 +737,15 @@ class PlayerActivity : ComponentActivity(), PlaybackEngine.Listener {
     private fun buttons(): List<PlayerButton> = buildList {
         if (hasPrevious) add(PlayerButton.PREVIOUS)
         if (subtitlesNow != null) add(PlayerButton.SUBTITLES)
-        add(PlayerButton.TRACKS)
+        // Always there, as on Netflix, even with one track: looking for it and not finding it is worse.
+        if (audioCount > 0 || MpvEngine.isSupported) add(PlayerButton.AUDIO)
         if (upNext.isNotEmpty()) add(PlayerButton.NEXT)
     }
 
     private fun press(current: PlaybackEngine, button: PlayerButton) = when (button) {
         PlayerButton.PREVIOUS -> playPrevious()
-        PlayerButton.SUBTITLES -> toggleSubtitles(current)
-        PlayerButton.TRACKS -> {
-            onButtons = false
-            tracksOpen = true
-        }
+        PlayerButton.SUBTITLES -> openPanel(TrackKind.SUBTITLE)
+        PlayerButton.AUDIO -> openPanel(TrackKind.AUDIO)
         PlayerButton.NEXT -> playNext()
     }
 
@@ -739,8 +767,14 @@ class PlayerActivity : ComponentActivity(), PlaybackEngine.Listener {
         var bufferingMs by remember { mutableLongStateOf(0L) }
         LaunchedEffect(engineGeneration) {
             var since = 0L
+            var startedAt = -1L
             while (true) {
                 engine?.let {
+                    // No first-frame signal (mpv, an audio-only file): stand aside once it's playing.
+                    if (!started && it.isPlaying() && !it.isBuffering()) {
+                        if (startedAt < 0) startedAt = it.positionMs()
+                        if (it.positionMs() - startedAt > 1_500) started = true
+                    }
                     position = it.positionMs()
                     duration = it.durationMs()
                     playing = it.isPlaying()
@@ -748,6 +782,11 @@ class PlayerActivity : ComponentActivity(), PlaybackEngine.Listener {
                     // Tracks can read as empty for a moment while the stream reopens:
                     // keep the Subtitles button rather than let the row shift under the cursor.
                     subtitleState(it)?.let { state -> subtitlesNow = state }
+                    val audio = it.tracks().filter { t -> t.kind == TrackKind.AUDIO }
+                    if (audio.isNotEmpty()) {
+                        audioCount = audio.size
+                        audioNow = audio.firstOrNull { t -> t.selected }?.label
+                    }
                     it.setControlsShown(controlsVisible)
                 }
                 val now = android.os.SystemClock.uptimeMillis()
@@ -773,6 +812,10 @@ class PlayerActivity : ComponentActivity(), PlaybackEngine.Listener {
         }
 
         Box(Modifier.fillMaxSize()) {
+            // Netflix-style: the film's picture and name while it opens, not a black screen.
+            AnimatedVisibility(!started && failure == null, Modifier.fillMaxSize(), enter = fadeIn(), exit = fadeOut()) {
+                LoadingScreen()
+            }
             if (buffering && failure == null) {
                 Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                     AndroidView(factory = { ProgressBar(it) }, modifier = Modifier.size(56.dp))
@@ -793,7 +836,7 @@ class PlayerActivity : ComponentActivity(), PlaybackEngine.Listener {
                     }
                 }
             }
-            AnimatedVisibility(controlsVisible && failure == null, Modifier.fillMaxSize(), fadeIn(), fadeOut()) {
+            AnimatedVisibility(controlsVisible && started && failure == null, Modifier.fillMaxSize(), fadeIn(), fadeOut()) {
                 Controls(seekTarget ?: position, duration, playing)
             }
             seekTarget?.let { if (failure == null) SeekBadge(it, Modifier.align(Alignment.Center)) }
@@ -808,6 +851,41 @@ class PlayerActivity : ComponentActivity(), PlaybackEngine.Listener {
             if (nextIn >= 0) upNext.firstOrNull()?.let { UpNext(it.title ?: MediaLabels.title(it.file), Modifier.align(Alignment.BottomEnd)) }
         }
     }
+
+    /**
+     * What shows from Play until the first picture: the backdrop, dimmed, and
+     * the name, bottom left. The backdrop is the one Home showed, so Coil has
+     * it on disk already. Personal videos get the name on black.
+     */
+    @Composable
+    private fun LoadingScreen() {
+        val backdrop = item.backdrop
+        Box(Modifier.fillMaxSize().background(Color.Black)) {
+            if (backdrop != null) {
+                coil.compose.AsyncImage(
+                    model = backdrop,
+                    imageLoader = loadingImages,
+                    contentDescription = null,
+                    contentScale = androidx.compose.ui.layout.ContentScale.Crop,
+                    alpha = 0.45f,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.4f to Color.Transparent, 1f to Color(0xE6000000))))
+            Column(Modifier.align(Alignment.BottomStart).padding(start = 64.dp, end = 64.dp, bottom = 72.dp)) {
+                Text(
+                    item.title ?: MediaLabels.title(item.file),
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = Color.White,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+
+    /** TMDb pictures need no sign-in; shares Coil's disk cache with the rest of Megh. */
+    private val loadingImages by lazy { coil.ImageLoader(this) }
 
     /** "Up next" over the end of a video, counting down. */
     @Composable
@@ -875,7 +953,7 @@ class PlayerActivity : ComponentActivity(), PlaybackEngine.Listener {
             // A track without a language tag ("Unknown (und)"): just say it's on.
             else -> if (now.contains("Unknown", ignoreCase = true) || now.contains("(und)")) "On" else now
         }
-        PlayerButton.TRACKS -> "Audio & subtitles"
+        PlayerButton.AUDIO -> "Audio: " + (audioNow?.substringBefore(',')?.substringBefore(" · ")?.takeUnless { it.contains("Unknown", ignoreCase = true) } ?: "Default")
         PlayerButton.NEXT -> if (item.showKey != null) "Next episode  ⏭" else "Next  ⏭"
     }
 
@@ -900,42 +978,44 @@ class PlayerActivity : ComponentActivity(), PlaybackEngine.Listener {
         engine?.setSubtitleStyle(style)
     }
 
+    /** Subtitles (with their style) or audio, one list at a time, opening on the current choice. */
     @Composable
     private fun TracksPanel(modifier: Modifier) {
         val current = engine ?: return
-        val tracks = remember(current) { current.tracks() }
+        val kind = panelKind
+        val tracks = remember(current, kind) { current.tracks().filter { it.kind == kind } }
+        // Off first among subtitles, as on Netflix.
+        val ordered = if (kind == TrackKind.SUBTITLE) tracks.sortedBy { it.id != TrackOption.OFF_ID } else tracks
         val first = remember { FocusRequester() }
+        val focusOn = ordered.firstOrNull { it.selected } ?: ordered.firstOrNull()
         Column(
             modifier
                 .fillMaxHeight()
-                .width(340.dp)
-                .background(MeghColors.Night)
-                .padding(top = 36.dp, start = 20.dp, end = 20.dp),
+                .padding(vertical = 24.dp)
+                .width(400.dp)
+                .clip(RoundedCornerShape(topStart = 22.dp, bottomStart = 22.dp))
+                .background(Color(0xF2141414))
+                .padding(top = 36.dp, start = 28.dp, end = 28.dp),
         ) {
-            Text("Audio and subtitles", style = MaterialTheme.typography.headlineSmall)
-            Spacer(Modifier.height(12.dp))
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp), contentPadding = PaddingValues(bottom = 32.dp, top = 4.dp)) {
-                listOf(TrackKind.AUDIO to "Audio", TrackKind.SUBTITLE to "Subtitles").forEach { (kind, label) ->
-                    val ofKind = tracks.filter { it.kind == kind }
-                    if (ofKind.isEmpty()) return@forEach
-                    item("h$label") { Text(label, style = MaterialTheme.typography.labelMedium, color = MeghColors.TextMuted, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp)) }
-                    items(ofKind, key = { "${it.kind}:${it.id}" }) { track ->
-                        PanelRow(
-                            label = track.label,
-                            selected = track.selected,
-                            onClick = { choose(current, track); tracksOpen = false },
-                            modifier = if (track == tracks.first()) Modifier.focusRequester(first) else Modifier,
-                        )
-                    }
+            Text(if (kind == TrackKind.AUDIO) "Audio" else "Subtitles", style = MaterialTheme.typography.headlineMedium)
+            Spacer(Modifier.height(16.dp))
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp), contentPadding = PaddingValues(bottom = 32.dp, top = 4.dp)) {
+                items(ordered, key = { "${it.kind}:${it.id}" }) { track ->
+                    PanelRow(
+                        label = track.label,
+                        selected = track.selected,
+                        onClick = { choose(current, track); tracksOpen = false },
+                        modifier = if (track == focusOn) Modifier.focusRequester(first) else Modifier,
+                    )
                 }
-                if (tracks.any { it.kind == TrackKind.SUBTITLE }) {
+                if (kind == TrackKind.SUBTITLE && tracks.isNotEmpty()) {
                     item("hstyle") { Text("Subtitle style", style = MaterialTheme.typography.labelMedium, color = MeghColors.TextMuted, modifier = Modifier.padding(top = 10.dp, bottom = 4.dp)) }
                     item("size") { PanelRow("Size: ${subtitleStyle.size.label}", false, { restyle(subtitleStyle.copy(size = subtitleStyle.size.next())) }, Modifier) }
                     item("colour") { PanelRow("Colour: ${subtitleStyle.color.label}", false, { restyle(subtitleStyle.copy(color = subtitleStyle.color.next())) }, Modifier) }
                     item("position") { PanelRow("Position: ${subtitleStyle.position.label}", false, { restyle(subtitleStyle.copy(position = subtitleStyle.position.next())) }, Modifier) }
                     item("background") { PanelRow("Background: ${subtitleStyle.background.label}", false, { restyle(subtitleStyle.copy(background = subtitleStyle.background.next())) }, Modifier) }
                 }
-                if (MpvEngine.isSupported) {
+                if (kind == TrackKind.AUDIO && MpvEngine.isSupported) {
                     item("player") {
                         val other = if (current.backend == Backend.MEDIA3) "mpv" else "Media3"
                         Spacer(Modifier.height(10.dp))
@@ -953,7 +1033,12 @@ class PlayerActivity : ComponentActivity(), PlaybackEngine.Listener {
                 }
             }
         }
-        LaunchedEffect(Unit) { runCatching { first.requestFocus() } }
+        LaunchedEffect(kind) {
+            repeat(5) {
+                if (runCatching { first.requestFocus() }.isSuccess) return@LaunchedEffect
+                delay(50)
+            }
+        }
     }
 
     @Composable
@@ -961,8 +1046,8 @@ class PlayerActivity : ComponentActivity(), PlaybackEngine.Listener {
         Surface(
             onClick = onClick,
             modifier = modifier.fillMaxWidth(),
-            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(8.dp)),
-            scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
+            shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(10.dp)),
+            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f),
             colors = ClickableSurfaceDefaults.colors(
                 containerColor = Color.Transparent,
                 contentColor = MeghColors.Text,
@@ -970,8 +1055,8 @@ class PlayerActivity : ComponentActivity(), PlaybackEngine.Listener {
                 focusedContentColor = Color.Black,
             ),
         ) {
-            Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
-                Text(if (selected) "✓  $label" else label, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Row(Modifier.padding(horizontal = 16.dp, vertical = 13.dp)) {
+                Text(if (selected) "✓  $label" else label, style = MaterialTheme.typography.labelLarge, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
     }

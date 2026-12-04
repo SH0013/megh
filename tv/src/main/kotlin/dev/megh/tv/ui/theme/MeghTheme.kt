@@ -48,18 +48,20 @@ val Sora = FontFamily(
     Font(R.font.sora_bold, FontWeight.Bold),
 )
 
-private fun style(size: Int, weight: FontWeight = FontWeight.Normal, line: Int = size + 6) =
-    TextStyle(fontFamily = Sora, fontSize = size.sp, fontWeight = weight, lineHeight = line.sp)
+private fun style(size: Int, weight: FontWeight = FontWeight.Normal, line: Int = size + 6, tracking: Double = 0.0) =
+    TextStyle(fontFamily = Sora, fontSize = size.sp, fontWeight = weight, lineHeight = line.sp, letterSpacing = tracking.sp)
 
+/** Big type set tight, small type given room: the way streaming apps read from the sofa. */
 private val typography = Typography(
-    displaySmall = style(30, FontWeight.Bold, 38),
-    headlineSmall = style(22, FontWeight.SemiBold),
-    titleMedium = style(15, FontWeight.SemiBold),
+    displaySmall = style(34, FontWeight.Bold, 40, tracking = -0.6),
+    headlineMedium = style(26, FontWeight.Bold, 32, tracking = -0.3),
+    headlineSmall = style(22, FontWeight.SemiBold, 28, tracking = -0.2),
+    titleMedium = style(17, FontWeight.SemiBold, 22),
     titleSmall = style(13, FontWeight.SemiBold),
-    bodyMedium = style(13),
-    bodySmall = style(11, line = 16),
-    labelLarge = style(13, FontWeight.SemiBold),
-    labelMedium = style(12, FontWeight.SemiBold),
+    bodyMedium = style(14, line = 21),
+    bodySmall = style(12, line = 17),
+    labelLarge = style(14, FontWeight.SemiBold, tracking = 0.1),
+    labelMedium = style(12, FontWeight.SemiBold, tracking = 0.2),
 )
 
 @Composable

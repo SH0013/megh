@@ -119,9 +119,6 @@ dependencies {
     implementation(libs.nanohttpd)
     implementation(libs.coil)
     implementation(libs.kotlinx.serialization.json)
-    // M2: local DB schema lands in M2; dependencies are present now per M1-DESIGN.
-    implementation(libs.room.runtime)
-    implementation(libs.room.ktx)
 
     testImplementation(libs.junit)
 }

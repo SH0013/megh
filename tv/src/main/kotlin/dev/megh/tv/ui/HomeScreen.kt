@@ -76,7 +76,11 @@ fun HomeScreen(
     // (the list is newest first, so the first of each show is the one to keep).
     val continuing = remember(watch, library.videos, catalog) {
         Watch.continueWatching(watch, library.videos, limit = 60)
-            .distinctBy { file -> (catalog.titleOf(file) as? Title.Series)?.info?.key ?: file.id }
+            // Films and episodes only, as a streaming service shows it: camera
+            // clips and other personal videos stay in Folders and "Other new videos".
+            .filter { catalog.titleOf(it) != null }
+            // One card per film or show: two copies of a film started are still one film.
+            .distinctBy { file -> catalog.titleOf(file)?.info?.key ?: file.id }
             .take(20)
     }
     val personal = remember(catalog) {
@@ -181,12 +185,7 @@ private fun Header(focusedState: androidx.compose.runtime.State<Any?>, first: An
     featuredOf(hero ?: focused ?: first)?.let { Hero(it, images) }
     Column(Modifier.fillMaxWidth(0.5f).height(236.dp).padding(start = 48.dp, top = 44.dp)) {
         if (shown != null) {
-            Text(
-                shown.title,
-                style = MaterialTheme.typography.displaySmall.copy(fontSize = 34.sp, lineHeight = 40.sp),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            TitleArt(shown.title, shown.logo, images, height = 84.dp)
             if (shown.subtitle != null) {
                 Text(shown.subtitle, style = MaterialTheme.typography.titleMedium, color = MeghColors.TextMuted, maxLines = 1)
             }
@@ -243,6 +242,8 @@ private fun <T> LazyListScope.row(
     claimFocus: () -> Boolean,
     card: @Composable (T, Modifier) -> Unit,
 ) {
+    // Twenty is plenty for a row on Home; the Movies and TV Shows pages have everything.
+    val items = items.take(20)
     if (items.isEmpty()) return
     val grabFocus = claimFocus()
     item(key) {
@@ -253,23 +254,16 @@ private fun <T> LazyListScope.row(
             if (named.toSet().size == named.size) named else named.indices.map { "#$it" }
         }
         Column {
-            Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 48.dp, bottom = 8.dp))
-            // Rows keep the normal sideways scrolling.
-            CompositionLocalProvider(LocalBringIntoViewSpec provides rowScroll) {
-                LazyRow(
-                    // Cards just out of view are built in idle moments, so a
-                    // press only slides them in (building one on the stick took
-                    // up to 100 ms, a visible hitch).
-                    state = rememberLazyListState(cacheWindow = remember { LazyLayoutCacheWindow(aheadFraction = 0.6f, behindFraction = 0.3f) }),
-                    contentPadding = PaddingValues(horizontal = 48.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(16.dp),
-                ) {
-                    // Keyed by what each card is, so focus stays with the film or
-                    // show (not the position) when the row reorders, as Continue
-                    // watching does after something is watched.
-                    items(items.size, key = { i -> keys[i] }) { i ->
-                        card(items[i], if (i == 0) Modifier.focusRequester(first) else Modifier)
-                    }
+            Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = RowStart, bottom = 8.dp))
+            // Cards just out of view are built in idle moments, so a press only
+            // slides them in (building one on the stick took up to 100 ms, a
+            // visible hitch). The focused card sits at the row's start (CardRow).
+            CardRow(state = rememberLazyListState(cacheWindow = remember { LazyLayoutCacheWindow(aheadFraction = 0.6f, behindFraction = 0.3f) })) {
+                // Keyed by what each card is, so focus stays with the film or
+                // show (not the position) when the row reorders, as Continue
+                // watching does after something is watched.
+                items(items.size, key = { i -> keys[i] }) { i ->
+                    card(items[i], if (i == 0) Modifier.focusRequester(first) else Modifier)
                 }
             }
         }

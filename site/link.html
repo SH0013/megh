@@ -46,7 +46,8 @@
   // Must match the TV's redirect_uri exactly, whichever address opened this page.
   const REDIRECT = "https://sh0013.github.io/megh/link.html";
   const RELAY = "https://ntfy.sh";
-  const SCOPES = "openid email https://www.googleapis.com/auth/drive.readonly";
+  // drive.appdata: Megh's own hidden folder in your Drive, for watch history shared between TVs.
+  const SCOPES = "openid email https://www.googleapis.com/auth/drive.readonly https://www.googleapis.com/auth/drive.appdata";
 
   const $ = (id) => document.getElementById(id);
 
