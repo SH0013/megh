@@ -1,5 +1,6 @@
 package dev.megh.tv.ui
 
+import dev.megh.tv.ui.theme.MeghColors
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -64,6 +65,8 @@ import java.util.concurrent.Executors
 class PhotoActivity : ComponentActivity() {
 
     companion object {
+        internal fun availablePhotos(files: List<DriveFile>) = files.filter { it.isImage && it.isDownloadable }
+
         private const val EXTRA_INDEX = "index"
         private const val EXTRA_EMAIL = "email"
         private const val CAPTION_VISIBLE_MS = 3_000L
@@ -82,7 +85,7 @@ class PhotoActivity : ComponentActivity() {
         fun intent(context: Context, photos: List<DriveFile>, index: Int, email: String, slideshow: Boolean = false): Intent {
             album = photos
             return Intent(context, PhotoActivity::class.java)
-                .putExtra(EXTRA_INDEX, index.coerceAtLeast(0))
+                .putExtra(EXTRA_INDEX, index)
                 .putExtra(EXTRA_EMAIL, email)
                 .putExtra(EXTRA_SLIDESHOW, slideshow)
         }
@@ -128,7 +131,9 @@ class PhotoActivity : ComponentActivity() {
         defaultEmail = email
         sliding = intent.getBooleanExtra(EXTRA_SLIDESHOW, false)
         setContent { MeghTheme { Viewer() } }
-        show(intent.getIntExtra(EXTRA_INDEX, 0).coerceIn(0, photos.lastIndex))
+        val start = intent.getIntExtra(EXTRA_INDEX, 0)
+        if (start !in photos.indices) return finish()
+        show(start)
     }
 
     @androidx.compose.runtime.Composable
@@ -155,7 +160,7 @@ class PhotoActivity : ComponentActivity() {
             AnimatedVisibility(captionVisible || failed, Modifier.align(Alignment.BottomStart).fillMaxWidth(), fadeIn(), fadeOut()) {
                 Column(
                     Modifier
-                        .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xCC000000))))
+                        .background(Brush.verticalGradient(listOf(Color.Transparent, MeghColors.Band)))
                         .padding(start = 40.dp, end = 40.dp, top = 40.dp, bottom = 24.dp),
                 ) {
                     Text(MediaLabels.title(photos[index]), style = MaterialTheme.typography.titleMedium, color = Color.White, maxLines = 1)
@@ -167,7 +172,7 @@ class PhotoActivity : ComponentActivity() {
                             if (intent.getBooleanExtra(EXTRA_SLIDESHOW, false)) (if (sliding) "Slideshow · Select to pause" else "Paused · Select to play") else null,
                         ).joinToString("  ·  "),
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xCCFFFFFF),
+                        color = MeghColors.TextSecondary,
                     )
                 }
             }

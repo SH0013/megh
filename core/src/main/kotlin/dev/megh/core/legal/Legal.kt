@@ -17,8 +17,11 @@ object Legal {
     /** The bundled Sora font's license, which must ship with it. */
     fun fontLicense(): String = read("OFL.txt")
 
+    /** The bundled Inter font's license (the TV app's text face), which must ship with it. */
+    fun interLicense(): String = read("Inter-OFL.txt")
+
     /** Everything for the licenses screen, notices first. */
-    fun fullText(): String = listOf(thirdPartyNotices(), license(), fontLicense())
+    fun fullText(): String = listOf(thirdPartyNotices(), license(), fontLicense(), interLicense())
         .joinToString("\n\n" + "─".repeat(40) + "\n\n") { it.trimEnd() }
 
     private fun read(name: String): String =

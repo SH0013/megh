@@ -29,13 +29,13 @@
 
   <form id="start">
     <label for="code">Code shown on your TV</label>
-    <input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX" maxlength="9">
+    <input id="code" aria-describedby="status" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX" maxlength="9">
     <br>
     <button id="go" type="submit">Sign in with Google</button>
     <p class="muted">Google may say it hasn't verified Megh yet. Choose <strong>Continue</strong>, then allow access to your Google Drive.</p>
   </form>
 
-  <p id="status" class="muted"></p>
+  <p id="status" role="status" aria-live="polite" aria-atomic="true" class="muted"></p>
 </main>
 
 <script type="module">
@@ -52,6 +52,8 @@
   const $ = (id) => document.getElementById(id);
 
   function show(text, kind) {
+    $("code").setAttribute("aria-invalid", String(kind === "error" && normalizeCode($("code").value).length !== 8));
+    if (kind === "error") $("code").focus();
     $("status").textContent = text;
     $("status").className = kind || "muted";
   }
@@ -61,7 +63,7 @@
   }
 
   // Step 1: the code (typed, or from the TV's QR code) sends you to Google.
-  $("code").addEventListener("input", (e) => { e.target.value = format(normalizeCode(e.target.value)); });
+  $("code").addEventListener("input", (e) => { e.target.removeAttribute("aria-invalid"); $("status").textContent = ""; e.target.value = format(normalizeCode(e.target.value)); });
   $("start").addEventListener("submit", (e) => {
     e.preventDefault();
     const code = normalizeCode($("code").value);
@@ -104,7 +106,7 @@
       const sealed = await seal(tvKey, params.get("code"));
       const sent = await fetch(`${RELAY}/${await topic("reply", code)}`, { method: "POST", body: JSON.stringify(sealed) });
       if (!sent.ok) throw new Error("relay " + sent.status);
-      show("Done. Look at your TV: your Drive is loading there.", "done");
+      show("Code sent. Check your TV to finish signing in.", "done");
     } catch (err) {
       $("start").hidden = false;
       $("code").value = format(code);

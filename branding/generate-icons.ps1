@@ -3,6 +3,7 @@
     Renders Megh's launcher PNGs and TV banners with GDI+ from the mark's
     geometry (see megh-mark.svg). Windows PowerShell; ASCII-only on purpose.
 #>
+param([switch]$TvOnly)
 $ErrorActionPreference = "Stop"
 Add-Type -AssemblyName System.Drawing
 
@@ -72,10 +73,40 @@ function Draw-Lockup($g, [double]$x, [double]$y, [double]$w) {
     $font.Dispose()
 }
 
+# Fire OS 6 places sideloaded icons in a square over a grey rectangular tile.
+# A transparent canvas keeps the shape of the mark without a second background.
+function Draw-TvTile($c, [double]$w, [double]$h, [switch]$Launcher) {
+    $g = $c.Graphics
+    if ($Launcher) {
+        $k = $w * 2.2 / 320
+        $g.TranslateTransform($w * 28 / 320, $h * 46 / 320)
+    } else {
+        $g.Clear([Drawing.Color]::Black)
+        $k = $w / 320
+        $g.TranslateTransform(100 * $k, ($h - 100 * $k) / 2)
+    }
+    $g.ScaleTransform($k, $k)
+    $pen = [Drawing.Pen]::new([Drawing.Color]::White, 14)
+    $pen.StartCap = $pen.EndCap = [Drawing.Drawing2D.LineCap]::Round
+    $mark = [Drawing.Drawing2D.GraphicsPath]::new()
+    $mark.AddLine(10, 75, 29, 32)
+    $mark.AddBezier(29, 32, 35, 18, 46, 18, 52, 32)
+    $mark.AddLine(52, 32, 71, 75)
+    $mark.StartFigure()
+    $mark.AddBezier(70, 32, 76, 18, 87, 18, 93, 32)
+    $mark.AddLine(93, 32, 111, 75)
+    $mark.StartFigure()
+    $mark.AddLine(34, 75, 42, 56)
+    $g.DrawPath($pen, $mark)
+    $mark.Dispose()
+    $pen.Dispose()
+}
+
 function Save-Banner([int]$w, [int]$h, [string[]]$paths) {
     $c = New-Canvas $w $h
     $c.Graphics.Clear($night)
-    Draw-Lockup $c.Graphics 0 0 $w
+    if ($paths[0] -like "*banner.png") { Draw-TvTile $c $w $h }
+    else { Draw-Lockup $c.Graphics 0 0 $w }
     foreach ($path in $paths) {
         New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
         $c.Bitmap.Save($path, [Drawing.Imaging.ImageFormat]::Png)
@@ -83,27 +114,31 @@ function Save-Banner([int]$w, [int]$h, [string[]]$paths) {
     $c.Graphics.Dispose(); $c.Bitmap.Dispose()
 }
 
-# Fire TV draws sideloaded apps from the square launcher icon, cropped to
-# fill a 16:9 tile, and ignores the banner. So the TV's icon is the banner
-# centred on a full-bleed square: the crop leaves exactly the banner.
-function Save-TvIcon([int]$size, [string]$path) {
-    $c = New-Canvas $size $size
-    $c.Graphics.Clear($night)
-    Draw-Lockup $c.Graphics 0 ($size * (1 - 9 / 16.0) / 2) $size
-    New-Item -ItemType Directory -Force (Split-Path $path) | Out-Null
-    $c.Bitmap.Save($path, [Drawing.Imaging.ImageFormat]::Png)
-    $c.Graphics.Dispose(); $c.Bitmap.Dispose()
-}
-
 $densities = @{ mdpi = 48; hdpi = 72; xhdpi = 96; xxhdpi = 144; xxxhdpi = 192 }
 foreach ($d in $densities.GetEnumerator()) {
-    Save-Icon $d.Value @((Join-Path $root "companion\src\main\res\mipmap-$($d.Key)\ic_launcher.png"))
-    # Twice the usual size: Fire TV stretches it across a tile about 340px wide.
-    Save-TvIcon (2 * $d.Value) (Join-Path $root "tv\src\main\res\mipmap-$($d.Key)\ic_launcher.png")
+    if (-not $TvOnly) {
+        Save-Icon $d.Value @((Join-Path $root "companion\src\main\res\mipmap-$($d.Key)\ic_launcher.png"))
+    }
+    $width = [int]($d.Value * 160 / 48)
+    $c = New-Canvas $width $width
+    Draw-TvTile $c $width $width -Launcher
+    $icon = Join-Path $root "tv\src\main\res\mipmap-$($d.Key)\ic_launcher.png"
+    New-Item -ItemType Directory -Force (Split-Path $icon) | Out-Null
+    $c.Bitmap.Save($icon, [Drawing.Imaging.ImageFormat]::Png)
+    $c.Graphics.Dispose(); $c.Bitmap.Dispose()
 }
-Save-Icon 512 @((Join-Path $PSScriptRoot "megh-icon.png"))
+if (-not $TvOnly) { Save-Icon 512 @((Join-Path $PSScriptRoot "megh-icon.png")) }
+
+# Appstore uses an opaque 1280 x 720 image for Fire TV rows.
+$store = New-Canvas 1280 720
+Draw-TvTile $store 1280 720
+$store.Graphics.Dispose()
+$opaque = $store.Bitmap.Clone([Drawing.Rectangle]::new(0,0,1280,720), [Drawing.Imaging.PixelFormat]::Format24bppRgb)
+$opaque.Save((Join-Path $PSScriptRoot "megh-fire-tv.png"), [Drawing.Imaging.ImageFormat]::Png)
+$opaque.Dispose(); $store.Bitmap.Dispose()
 
 # Android TV banner: 320x180 at xhdpi; a sharper copy for 4K launchers.
 Save-Banner 320 180 @((Join-Path $root "tv\src\main\res\drawable-xhdpi\banner.png"))
-Save-Banner 640 360 @((Join-Path $root "tv\src\main\res\drawable-xxxhdpi\banner.png"), (Join-Path $PSScriptRoot "megh-lockup.png"))
+Save-Banner 640 360 @((Join-Path $root "tv\src\main\res\drawable-xxxhdpi\banner.png"))
+if (-not $TvOnly) { Save-Banner 640 360 @((Join-Path $PSScriptRoot "megh-lockup.png")) }
 "done"

@@ -38,10 +38,33 @@ data class Metadata(
     /** Another account's metadata merged in: files, titles and episodes are all keyed uniquely. */
     operator fun plus(other: Metadata) = Metadata(
         version = minOf(version, other.version),
-        files = files + other.files,
+        // A shared Drive file may also have an automatic match in a second account.
+        files = files + other.files.filterNot { (id, _) -> files[id]?.manual == true },
         titles = titles + other.titles,
         episodes = episodes + other.episodes,
     )
+
+    /** Keep edits made while a background matcher was working on [start]. */
+    fun preservingSelections(start: Metadata, current: Metadata): Metadata {
+        if (current === start) return this
+        val edits = current.files.filter { (id, match) ->
+            (match?.manual == true && match != start.files[id]) ||
+                (match == null && files[id] != null)
+        }
+        if (edits.isEmpty()) return this
+        val selected = edits.values.mapNotNull { it?.titleKey }.toSet()
+        return copy(files = files + edits, titles = titles + current.titles.filterKeys { it in selected })
+    }
+
+    fun withSelection(ids: List<String>, info: TitleInfo?): Metadata {
+        val picks = ids.associateWith { id ->
+            info?.let {
+                val episode = files[id]?.takeIf { it.kind == TitleKind.TV && info.kind == TitleKind.TV }
+                FileMatch(info.kind, info.id, episode?.season, episode?.episode, manual = true)
+            }
+        }
+        return copy(files = files + picks, titles = if (info == null) titles else titles + (info.key to info))
+    }
 
     companion object {
         /** Raise when [TitleParser] or matching improves, so unmatched files are looked up again. */
@@ -71,7 +94,7 @@ data class Episode(val season: Int, val episode: Int, val info: EpisodeInfo?, va
 
     /** Season 0 holds specials, which TMDb doesn't list. */
     val isSpecial: Boolean get() = season == 0
-    val label: String get() = if (isSpecial) "Special" else "S$season · E$episode"
+    val label: String get() = if (isSpecial) "Special" else "S$season \u00b7 E$episode"
 
     /** TMDb's episode name, or for a special the file's cleaned-up name. */
     val name: String get() = info?.name?.takeIf { it.isNotBlank() } ?: dev.megh.core.drive.MediaLabels.title(best)
@@ -109,6 +132,12 @@ data class Catalog(
     val photos: List<FolderRow> = emptyList(),
     /** Newest first: films and shows. */
     val recentlyAdded: List<Title> = emptyList(),
+    /**
+     * New releases, newest first: films out (and shows with an episode aired)
+     * in the last [NEW_RELEASE_YEARS] years. Empty under [NEW_RELEASE_MIN],
+     * so a library of classics doesn't get a two-card row.
+     */
+    val newReleases: List<Title> = emptyList(),
     /** The library's own biggest genres, each with its films. */
     val genres: List<Pair<String, List<Movie>>> = emptyList(),
 ) {
@@ -138,7 +167,7 @@ data class Catalog(
     /** The TMDb details for a file, when it's a known film or show. */
     fun infoOf(file: DriveFile): TitleInfo? = titleOf(file)?.info
 
-    /** File id → its film or show, built on first use (the folder browser asks for every card). */
+    /** File id â†’ its film or show, built on first use (the folder browser asks for every card). */
     private val byFile: Map<String, Title> by lazy {
         HashMap<String, Title>().also { index ->
             movies.forEach { m -> m.files.forEach { index[it.id] = Title.Film(m) } }
@@ -146,11 +175,54 @@ data class Catalog(
         }
     }
 
+    /** Home never wraps a completed series to its premiere. */
+    fun homePick(entries: Map<String, WatchEntry>): Title? {
+        val latest = entries.asSequence()
+            .filter { (id, entry) -> (entry.resumable || entry.finished) && id in byFile }
+            .maxByOrNull { it.value.updatedAt }
+        val last = latest?.let { byFile[it.key] }
+        if (last != null) {
+            if (latest.value.resumable) return last
+            if (last is Title.Series) {
+                val regular = last.show.episodes.filterNot { it.isSpecial }
+                val index = regular.indexOfFirst { episode -> episode.files.any { it.id == latest.key } }
+                if (index >= 0 && index < regular.lastIndex) return last
+            }
+            val similar = similarTo(last, limit = Int.MAX_VALUE)
+            similar.firstOrNull { LibraryQuery.state(it, entries) == WatchFilter.UNWATCHED }?.let { return it }
+            similar.firstOrNull { LibraryQuery.state(it, entries) == WatchFilter.IN_PROGRESS }?.let { return it }
+        }
+        return recentlyAdded.firstOrNull { it != last && LibraryQuery.state(it, entries) == WatchFilter.UNWATCHED }
+            ?: recentlyAdded.firstOrNull { it != last }
+    }
+
     /** The film or show a file belongs to, for Details. */
     fun titleOf(file: DriveFile): Title? = byFile[file.id]
 
     companion object {
-        fun build(snapshot: LibrarySnapshot, meta: Metadata, genreRows: Int = 5): Catalog {
+        /** How far back counts as new: this year and the two before. */
+        const val NEW_RELEASE_YEARS = 3
+        const val NEW_RELEASE_MIN = 4
+
+        /** Newest first, within the window; [today] is "yyyy-MM-dd". */
+        fun newReleases(titles: List<Title>, today: String, limit: Int = 30): List<Title> {
+            val fromYear = (today.take(4).toIntOrNull() ?: return emptyList()) - (NEW_RELEASE_YEARS - 1)
+            // A bare year sorts after dated titles of the same year ("2025" < "2025-09-25").
+            fun date(t: Title) = t.info.releaseDate ?: t.info.year?.toString()
+            return titles
+                .filter { t -> date(t)?.let { it.take(4).toIntOrNull()?.let { y -> y >= fromYear } == true && it <= today } == true }
+                .sortedByDescending { date(it) }
+                .take(limit)
+                .takeIf { it.size >= NEW_RELEASE_MIN }
+                .orEmpty()
+        }
+
+        private fun today(): String {
+            val c = java.util.Calendar.getInstance()
+            return String.format(java.util.Locale.US, "%04d-%02d-%02d", c.get(java.util.Calendar.YEAR), c.get(java.util.Calendar.MONTH) + 1, c.get(java.util.Calendar.DAY_OF_MONTH))
+        }
+
+        fun build(snapshot: LibrarySnapshot, meta: Metadata, genreRows: Int = 5, today: String = today()): Catalog {
             val videos = snapshot.files.filter { it.isVideo }
             val matched = videos.mapNotNull { file ->
                 val match = meta.files[file.id] ?: return@mapNotNull null
@@ -205,37 +277,44 @@ data class Catalog(
                 personalVideos = rows.filter { it.videos.isNotEmpty() },
                 photos = rows.filter { it.photos.isNotEmpty() },
                 recentlyAdded = titles.sortedByDescending { it.addedAt }.take(30),
+                newReleases = newReleases(titles, today),
                 genres = genres,
             )
         }
 
-        /**
-         * Unrecognised videos that belong with a show anyway: in a folder (or
-         * a season folder's parent) whose recognised videos are mostly one
-         * show's episodes. Grand finales, reunions, "Day 45" clips.
-         */
         private fun specialsByShow(
             snapshot: LibrarySnapshot,
             unmatched: List<DriveFile>,
             tvFiles: List<Triple<DriveFile, FileMatch, TitleInfo>>,
         ): Map<String, List<DriveFile>> {
             if (tvFiles.isEmpty() || unmatched.isEmpty()) return emptyMap()
-            val parents = snapshot.parentsOrFlat
-            fun upTwo(folder: String?): List<String> = listOfNotNull(folder, folder?.let(parents::get))
-            // Folder → the show most of its recognised episodes belong to.
-            val showOf = tvFiles
-                .flatMap { (file, _, info) -> upTwo(file.parents?.firstOrNull()).map { it to info.key } }
-                .groupBy({ it.first }, { it.second })
-                .mapValues { (_, keys) -> keys.groupingBy { it }.eachCount().maxByOrNull { it.value }!!.key }
-            return unmatched
-                .mapNotNull { f -> upTwo(f.parents?.firstOrNull()).firstNotNullOfOrNull(showOf::get)?.let { it to f } }
-                .groupBy({ it.first }, { it.second })
+            // Never inherit a show from a shared download folder or its parent.
+            val seasonFolder = Regex("""(?i)(?:season|s)\s*\d{1,3}""")
+            val extras = Regex("""(?i)\b(?:specials?|extras?|finale|behind the scenes|making of|bonus)\b""")
+            val shows = tvFiles.groupBy { it.first.parents?.firstOrNull() }
+                .mapValues { (_, episodes) -> episodes.map { it.third.key }.distinct().singleOrNull() }
+            return unmatched.mapNotNull { file ->
+                val folder = file.parents?.firstOrNull() ?: return@mapNotNull null
+                if (!seasonFolder.matches(snapshot.folderNames[folder].orEmpty().trim()) ||
+                    !extras.containsMatchIn(dev.megh.core.drive.MediaLabels.title(file))) return@mapNotNull null
+                shows[folder]?.let { it to file }
+            }.groupBy({ it.first }, { it.second })
         }
 
-        /** Highest resolution, then biggest file. */
-        private val BEST_FIRST = compareByDescending<DriveFile> {
-            val meta = it.videoMediaMetadata
-            (meta?.width ?: 0).toLong() * (meta?.height ?: 0)
-        }.thenByDescending { it.sizeBytes ?: 0 }
+        /**
+         * Highest bitrate first (size over running time): the copy with the
+         * most picture and sound in it. Copies whose length Drive doesn't know
+         * go after, by resolution then size.
+         */
+        private val BEST_FIRST = compareByDescending<DriveFile> { bitrate(it) ?: -1L }
+            .thenByDescending { (it.videoMediaMetadata?.width ?: 0).toLong() * (it.videoMediaMetadata?.height ?: 0) }
+            .thenByDescending { it.sizeBytes ?: 0 }
+
+        /** Bits per second, if Drive knows both the size and the length. */
+        internal fun bitrate(file: DriveFile): Long? {
+            val bytes = file.sizeBytes ?: return null
+            val ms = file.videoMediaMetadata?.durationMillis?.toLongOrNull()?.takeIf { it > 0 } ?: return null
+            return bytes * 8_000 / ms
+        }
     }
 }

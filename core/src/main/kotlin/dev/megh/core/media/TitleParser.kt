@@ -51,6 +51,10 @@ object TitleParser {
     fun languageIn(name: String): String? =
         LANGUAGE_WORD.find(name)?.groupValues?.get(1)?.lowercase()?.let(LANGUAGES::get)
 
+    /** Every language word in a name, in order, as ISO codes ("Telugu + Hindi" → te, hi). */
+    fun languagesIn(name: String): List<String> =
+        LANGUAGE_WORD.findAll(name).mapNotNull { LANGUAGES[it.groupValues[1].lowercase()] }.distinct().toList()
+
     /** "te" → "Telugu", for searching "Bigg Boss Telugu". */
     fun languageWord(code: String): String? =
         LANGUAGES.entries.firstOrNull { it.value == code }?.key?.replaceFirstChar { it.uppercase() }
@@ -77,6 +81,12 @@ object TitleParser {
         val name = tidy(show, stripYear = true).ifEmpty { folder?.let { tidy(FOLDER_SEASON.replace(it, "")) }.orEmpty() }
         if (name.length < 2) return null
         return TitleGuess.Episode(name, season, episode)
+    }
+
+    /** A host name distinguishes shows that otherwise have nearly identical names. */
+    fun hostMissing(title: String, candidate: String): Boolean {
+        val host = normalize(title).substringAfterLast(" with ", "")
+        return host.isNotBlank() && !(" " + normalize(candidate) + " ").contains(" $host ")
     }
 
     /** Lowercase letters and digits only, any script: for comparing titles. */

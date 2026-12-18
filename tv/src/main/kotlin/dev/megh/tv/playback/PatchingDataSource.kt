@@ -12,6 +12,7 @@ import dev.megh.core.media.BytePatch
  * starts. Used for [dev.megh.core.media.MkvSeekFix]: the file in Drive is
  * never changed.
  */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class PatchingDataSourceFactory(
     private val upstream: DataSource.Factory,
     private val patchesFor: (Uri) -> List<BytePatch>?,
@@ -19,6 +20,7 @@ class PatchingDataSourceFactory(
     override fun createDataSource(): DataSource = PatchingDataSource(upstream.createDataSource(), patchesFor)
 }
 
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 private class PatchingDataSource(
     private val inner: DataSource,
     private val patchesFor: (Uri) -> List<BytePatch>?,

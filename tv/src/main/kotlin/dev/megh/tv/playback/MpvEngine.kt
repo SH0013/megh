@@ -99,8 +99,38 @@ class MpvEngine(
         mpv.setPropertyBoolean("pause", false)
     }
 
-    override fun togglePause() {
-        mpv.setPropertyBoolean("pause", !paused)
+    override fun pause() {
+        mpv.setPropertyBoolean("pause", true)
+    }
+
+    private var tuning = PlaybackTuning()
+
+    override fun applyTuning(value: PlaybackTuning) {
+        tuning = value
+        mpv.setPropertyString("audio-delay", (value.audioMs / 1000.0).toString())
+        mpv.setPropertyString("sub-delay", (value.subtitleMs / 1000.0).toString())
+        mpv.setPropertyString("speed", (value.speed / 100.0).toString())
+        setVideoFit(value.fit)
+    }
+
+    override fun technicalInfo() = listOfNotNull(
+        mpv.getPropertyString("video-format"),
+        mpv.getPropertyString("video-params/w")?.let { "$it × ${mpv.getPropertyString("video-params/h")}" },
+        mpv.getPropertyString("audio-codec-name"),
+        mpv.getPropertyString("video-bitrate")?.toDoubleOrNull()?.let { bitrateLabel(it.toLong()) },
+    )
+
+    private var videoFit = VideoFit.FIT
+
+    override fun setVideoFit(mode: VideoFit) {
+        videoFit = mode
+        mpv.setPropertyBoolean("keepaspect", mode != VideoFit.STRETCH)
+        mpv.setPropertyString("panscan", if (mode == VideoFit.ZOOM || mode == VideoFit.FILL) "1" else "0")
+        if (loaded && surfaceView.height > 0) {
+            val aspect = mpv.getPropertyString("video-params/aspect")?.toFloatOrNull() ?: 0f
+            val factor = if (mode == VideoFit.CUSTOM) tuning.zoom / 100f else mode.extraZoom(aspect, surfaceView.width.toFloat() / surfaceView.height)
+            mpv.setPropertyString("video-zoom", kotlin.math.log2(factor).toString())
+        }
     }
 
     override fun seekBy(deltaMs: Long) {
@@ -117,7 +147,7 @@ class MpvEngine(
 
     override fun isPlaying(): Boolean = !paused
 
-    override fun isBuffering(): Boolean = !loaded
+    override fun isBuffering(): Boolean = !loaded || mpv.getPropertyString("paused-for-cache") == "yes"
 
     override fun tracks(): List<TrackOption> {
         val options = mutableListOf<TrackOption>()
@@ -133,18 +163,26 @@ class MpvEngine(
             val selected = mpv.getPropertyBoolean("track-list/$i/selected") == true
             if (kind == TrackKind.SUBTITLE && selected) subSelected = true
             val channels = mpv.getPropertyInt("track-list/$i/demux-channel-count")
-            val label = listOfNotNull(
-                mpv.getPropertyString("track-list/$i/lang")?.uppercase(),
-                mpv.getPropertyString("track-list/$i/title"),
-                mpv.getPropertyString("track-list/$i/codec"),
-                channels?.let { "${it}ch" },
-            ).distinct().joinToString(" · ").ifEmpty { "Track $id" }
+            val label = if (kind == TrackKind.AUDIO) {
+                // Format only, never the track's title: that's where release groups put their tags.
+                dev.megh.core.drive.AudioLabel.of(
+                    mpv.getPropertyString("track-list/$i/lang"),
+                    mpv.getPropertyString("track-list/$i/codec"),
+                    channels,
+                )
+            } else {
+                listOfNotNull(
+                    mpv.getPropertyString("track-list/$i/lang")?.uppercase(),
+                    mpv.getPropertyString("track-list/$i/title"),
+                    mpv.getPropertyString("track-list/$i/codec"),
+                ).distinct().joinToString(" · ").ifEmpty { "Track $id" }
+            }
             options += TrackOption(kind, id.toString(), label, selected)
         }
         if (options.any { it.kind == TrackKind.SUBTITLE }) {
             options += TrackOption(TrackKind.SUBTITLE, TrackOption.OFF_ID, "Off", !subSelected)
         }
-        return options
+        return distinctAudio(options)
     }
 
     override fun select(track: TrackOption) {
@@ -183,7 +221,9 @@ class MpvEngine(
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-        if (!released) mpv.setPropertyString("android-surface-size", "${width}x$height")
+        if (released) return
+        mpv.setPropertyString("android-surface-size", "${width}x$height")
+        if (loaded) setVideoFit(videoFit)
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
@@ -201,6 +241,7 @@ class MpvEngine(
             MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> main.post {
                 if (released) return@post
                 loaded = true
+                applyTuning(tuning)
                 listener?.onReady(null)
                 listener?.onTracksChanged()
             }

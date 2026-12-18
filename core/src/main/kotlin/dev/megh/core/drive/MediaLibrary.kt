@@ -30,18 +30,37 @@ data class LibrarySnapshot(
         get() = if (folderParents.isNotEmpty() || rootFolderId == null) folderParents
         else folderNames.keys.associateWith { rootFolderId }
 
+    /**
+     * The same library, apart from thumbnail links: Drive signs new ones on
+     * every listing, so two listings of an unchanged Drive never compare equal.
+     */
+    fun sameApartFromThumbnails(other: LibrarySnapshot?): Boolean {
+        if (other == null || files.size != other.files.size) return false
+        if (folderNames != other.folderNames || rootFolderId != other.rootFolderId || folderParents != other.folderParents ||
+            sharedDrives != other.sharedDrives || accountRoots != other.accountRoots
+        ) return false
+        return files.indices.all { i ->
+            val a = files[i]
+            val b = other.files[i]
+            a == b || (a.thumbnailLink != b.thumbnailLink && a.copy(thumbnailLink = b.thumbnailLink) == b)
+        }
+    }
+
     companion object {
         /**
          * Several accounts' libraries as one. Files keep the account they came
          * from; Drive ids are unique across accounts, so folders simply merge.
+         * A file appears once even if Drive listed it twice (paging while it
+         * changed) or it's shared with two of the accounts: the first account
+         * keeps it. Lists keyed by file id crash on a repeat.
          */
         fun combine(byAccount: Map<String, LibrarySnapshot>): LibrarySnapshot {
             if (byAccount.size == 1) {
                 val (email, only) = byAccount.entries.single()
-                return only.copy(files = only.files.map { it.copy(account = email) })
+                return only.copy(files = only.files.distinctBy { it.id }.map { it.copy(account = email) })
             }
             return LibrarySnapshot(
-                files = byAccount.flatMap { (email, s) -> s.files.map { it.copy(account = email) } },
+                files = byAccount.flatMap { (email, s) -> s.files.map { it.copy(account = email) } }.distinctBy { it.id },
                 folderNames = byAccount.values.fold(emptyMap()) { acc, s -> acc + s.folderNames },
                 rootFolderId = null,
                 folderParents = byAccount.values.fold(emptyMap()) { acc, s -> acc + s.parentsOrFlat },

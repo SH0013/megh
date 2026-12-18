@@ -1,5 +1,6 @@
 package dev.megh.tv.ui
 
+import dev.megh.tv.ui.theme.MeghColors
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -63,8 +64,10 @@ class DocumentActivity : ComponentActivity() {
     private val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private var renderer: PdfRenderer? = null
-    private var descriptor: ParcelFileDescriptor? = null
-    private lateinit var copy: File
+    private var copy: File? = null
+    @Volatile private var generation = 0
+    @Volatile private var closed = false
+    private val http = OkHttpClient()
 
     private var page by mutableIntStateOf(0)
     private var pages by mutableIntStateOf(0)
@@ -81,41 +84,66 @@ class DocumentActivity : ComponentActivity() {
             finish()
             return
         }
-        copy = File(cacheDir, "document.pdf")
         setContent { MeghTheme { Viewer() } }
         io.execute {
             try {
-                val client = DriveClient(OkHttpClient(), TvTokenProvider(SecureTokenStore(this), OAuthClients.refresher(OkHttpClient()), email))
-                copy.writeBytes(client.download(fileId))
-                val fd = ParcelFileDescriptor.open(copy, ParcelFileDescriptor.MODE_READ_ONLY)
-                val opened = PdfRenderer(fd)
+                val client = DriveClient(http, TvTokenProvider(SecureTokenStore(this), OAuthClients.refresher(http), email))
+                val temp = File.createTempFile("megh-", ".pdf", cacheDir)
+                copy = temp
+                temp.outputStream().use { client.downloadTo(fileId, it) }
+                if (closed) return@execute
+                val fd = ParcelFileDescriptor.open(temp, ParcelFileDescriptor.MODE_READ_ONLY)
+                val opened = try { PdfRenderer(fd) } catch (error: Exception) {
+                    fd.close()
+                    throw error
+                }
+                renderer = opened // PdfRenderer owns the descriptor.
+                val count = opened.pageCount
                 main.post {
-                    if (isDestroyed) return@post opened.close()
-                    descriptor = fd
-                    renderer = opened
-                    pages = opened.pageCount
-                    message = null
-                    render(0)
+                    if (!closed) {
+                        pages = count
+                        if (count > 0) render(0) else message = "This PDF has no pages"
+                    }
                 }
             } catch (_: Exception) {
-                main.post { message = "This PDF can't be opened" }
+                main.post { if (!closed) message = "This PDF can't be opened" }
             }
         }
     }
 
     private fun render(index: Int) {
-        val pdf = renderer ?: return
+        if (closed || index !in 0 until pages) return
+        val ticket = ++generation
         page = index
+        message = "Opening page ${index + 1}…"
         val screenW = resources.displayMetrics.widthPixels
         val screenH = resources.displayMetrics.heightPixels
-        pdf.openPage(index).use { p ->
-            // Fit the page to the screen, keeping its shape.
-            val scale = minOf(screenW.toFloat() / p.width, screenH.toFloat() / p.height)
-            val out = Bitmap.createBitmap((p.width * scale).toInt().coerceAtLeast(1), (p.height * scale).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
-            out.eraseColor(AndroidColor.WHITE)
-            p.render(out, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
-            bitmap?.recycle()
-            bitmap = out
+        io.execute {
+            if (closed || ticket != generation) return@execute
+            try {
+                val rendered = checkNotNull(renderer).openPage(index).use { p ->
+                    val scale = minOf(screenW.toFloat() / p.width, screenH.toFloat() / p.height)
+                    val out = Bitmap.createBitmap((p.width * scale).toInt().coerceAtLeast(1),
+                        (p.height * scale).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+                    out.eraseColor(AndroidColor.WHITE)
+                    p.render(out, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                    out
+                }
+                main.post {
+                    if (closed || ticket != generation) rendered.recycle()
+                    else {
+                        bitmap = rendered
+                        message = null
+                    }
+                }
+            } catch (_: Exception) {
+                main.post {
+                    if (!closed && ticket == generation) {
+                        bitmap = null
+                        message = "Can't display page ${index + 1}"
+                    }
+                }
+            }
         }
     }
 
@@ -129,7 +157,7 @@ class DocumentActivity : ComponentActivity() {
                 style = MaterialTheme.typography.bodySmall,
                 color = Color.White,
                 modifier = Modifier.align(if (message != null) Alignment.Center else Alignment.BottomCenter)
-                    .background(Color(0x99000000))
+                    .background(MeghColors.Veil)
                     .padding(horizontal = 12.dp, vertical = 6.dp),
             )
         }
@@ -148,10 +176,12 @@ class DocumentActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        io.shutdownNow()
-        renderer?.close()
-        descriptor?.close()
-        if (::copy.isInitialized) copy.delete()
+        closed = true
+        http.dispatcher.cancelAll()
+        io.execute {
+            try { renderer?.close() } finally { copy?.delete() }
+        }
+        io.shutdown()
         super.onDestroy()
     }
 }

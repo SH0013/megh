@@ -1,5 +1,8 @@
 package dev.megh.tv.playback
 
+import dev.megh.core.drive.DriveFile
+import dev.megh.core.drive.VideoBadges
+
 /** One elementary stream as Media3 saw it while opening the file. */
 data class StreamInfo(
     /** Sample MIME type, e.g. "video/hevc", "audio/vnd.dts.hd", "text/x-ssa". */
@@ -60,6 +63,25 @@ object BackendSelector {
             Backend.MEDIA3
         }
     }
+
+    /** Prefer the viewer's last working copy, then a same-account copy, then catalog order. */
+    fun hevcAlternative(
+        current: DriveFile, copies: List<DriveFile>, preferredId: String?, probe: ProbeReport?,
+    ): DriveFile? {
+        val video = probe?.video.orEmpty()
+        if (video.any { it.supported }) return null
+        val av1 = if (video.isEmpty()) VideoBadges.codec(current) == "AV1"
+        else video.any { it.mimeType == "video/av01" || it.mimeType == "video/av1" || it.codecs?.startsWith("av01") == true }
+        if (!av1) return null
+        val candidates = copies.filter { it.id != current.id && VideoBadges.codec(it) == "HEVC" }
+        return candidates.firstOrNull { it.id == preferredId }
+            ?: candidates.firstOrNull { it.account == current.account }
+            ?: candidates.firstOrNull()
+    }
+
+    fun missingPicture(report: ProbeReport, film: Boolean): Boolean =
+        (report.video.isNotEmpty() && report.video.none { it.supported }) ||
+            (film && report.video.isEmpty() && report.audio.isNotEmpty())
 
     fun afterProbe(report: ProbeReport): Decision {
         if (report.video.isNotEmpty() && report.video.none { it.supported }) {

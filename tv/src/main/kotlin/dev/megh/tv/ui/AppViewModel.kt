@@ -10,11 +10,11 @@ import dev.megh.core.drive.DriveClient
 import dev.megh.core.drive.DriveFile
 import dev.megh.core.drive.LibrarySnapshot
 import dev.megh.core.media.Catalog
-import dev.megh.core.media.FileMatch
 import dev.megh.core.media.FolderTree
 import dev.megh.core.media.Metadata
 import dev.megh.core.media.WatchEntry
 import dev.megh.core.tmdb.SearchResult
+import dev.megh.core.tmdb.TitleInfo
 import dev.megh.core.tmdb.TitleKind
 import dev.megh.core.tmdb.TmdbClient
 import dev.megh.tv.BuildConfig
@@ -33,6 +33,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.async
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 
@@ -46,6 +49,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val store = SecureTokenStore(app)
     private val repository = LibraryRepository(app)
     private val http = OkHttpClient()
+
+    /** One TMDb client for matching, "Wrong match?" search and details (callers check TMDB_TOKEN first). */
+    private val tmdb by lazy { TmdbClient(http, BuildConfig.TMDB_TOKEN) }
     private val prefs = app.getSharedPreferences("megh_ui", Context.MODE_PRIVATE)
 
     private val _accounts = MutableStateFlow<List<String>?>(null)
@@ -123,7 +129,10 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val emails = inView()
         viewModelScope.launch {
             _watch.value = withContext(Dispatchers.IO) {
-                emails.fold(emptyMap()) { acc, email -> acc + WatchHistory(getApplication(), email).all() }
+                // The newest wins when two accounts both have a video.
+                emails.fold(emptyMap<String, WatchEntry>()) { acc, email ->
+                    acc + WatchHistory(getApplication(), email).all().filter { (id, e) -> (acc[id]?.updatedAt ?: Long.MIN_VALUE) < e.updatedAt }
+                }
             }
         }
     }
@@ -237,12 +246,29 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
         try {
-            val fresh = withContext(Dispatchers.IO) {
-                repository.fetch(DriveClient(http, tokens)).also { repository.save(email, it) }
+            val saved = snapshots[email]
+            val (fresh, unchanged) = withContext(Dispatchers.IO) {
+                val fresh = repository.fetch(DriveClient(http, tokens))
+                val unchanged = fresh.sameApartFromThumbnails(saved)
+                // Not rewritten when unchanged: 17,000 files of JSON is more churn.
+                // Its old links only matter for thumbnails never shown before,
+                // and those get today's links from updateLinks below.
+                if (!unchanged) repository.save(email, fresh)
+                fresh to unchanged
             }
-            snapshots[email] = fresh
             loading -= email
-            recompute()
+            if (unchanged) {
+                // Drive hasn't changed since last time (the usual case): only
+                // the thumbnail links are new, and they go straight to the
+                // cards. No rebuild: with 26,000 files each one allocated tens
+                // of MB, and on Fire OS 6 every 2 MB means a garbage
+                // collection that stutters Home.
+                DriveImages.updateLinks(fresh.files)
+                _library.value = _library.value.copy(loading = loading.isNotEmpty())
+            } else {
+                snapshots[email] = fresh
+                recompute()
+            }
             match(email, fresh, metadataStore)
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
@@ -254,8 +280,27 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Merges the accounts in view into what the screens show. */
+    private val metadataWrites = Mutex()
+    private val catalogBuild = Mutex()
+    private var rebuildNeeded = false
+
+    /**
+     * Merges the accounts in view into what the screens show. Calls that
+     * arrive while one is running (five accounts loading at once) fold into
+     * a single rerun after it, not one rebuild each. Main thread only.
+     */
     private suspend fun recompute() {
+        // Coalesce requests, but don't return to a picker until its catalog is visible.
+        rebuildNeeded = true
+        catalogBuild.withLock {
+            if (rebuildNeeded) {
+                rebuildNeeded = false
+                recomputeNow()
+            }
+        }
+    }
+
+    private suspend fun recomputeNow() {
         val parts = inView().mapNotNull { email -> snapshots[email]?.let { email to it } }.toMap()
         val error = errors.values.firstOrNull()
         if (parts.isEmpty()) {
@@ -264,7 +309,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         }
         val meta = metadata.values.fold(Metadata(version = Metadata.VERSION)) { acc, m -> acc + m }
         val merged = withContext(Dispatchers.Default) { LibrarySnapshot.combine(parts) }
-        val changed = merged.files.size != combined?.files?.size || merged.folderNames != combined?.folderNames
+        val changed = withContext(Dispatchers.Default) { !merged.sameApartFromThumbnails(combined) }
         combined = merged
         _library.value = withContext(Dispatchers.Default) { LibraryRepository.stateFrom(merged, loading = loading.isNotEmpty(), error = error) }
         _catalog.value = withContext(Dispatchers.Default) { Catalog.build(merged, meta) }
@@ -277,15 +322,20 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** Looks up an account's new videos on TMDb in the background; posters appear as they're found. */
     private suspend fun match(email: String, library: LibrarySnapshot, metadataStore: MetadataStore) {
         if (BuildConfig.TMDB_TOKEN.isBlank()) return
-        val matcher = TitleMatcher(TmdbClient(http, BuildConfig.TMDB_TOKEN))
+        val matcher = TitleMatcher(tmdb)
+        val before = metadata[email] ?: Metadata(version = Metadata.VERSION)
         val report: suspend (Metadata) -> Unit = { partial ->
-            metadataStore.save(partial)
             withContext(Dispatchers.Main) {
-                metadata[email] = partial
+                metadataWrites.withLock {
+                    val current = metadata[email] ?: return@withContext
+                    val merged = withContext(Dispatchers.IO) {
+                        partial.preservingSelections(before, current).also { metadataStore.save(it) }
+                    }
+                    metadata[email] = merged
+                }
                 recompute()
             }
         }
-        val before = metadata[email] ?: Metadata(version = Metadata.VERSION)
         android.util.Log.i("Megh", "matching: ${library.files.count { it.isVideo && it.id !in before.files }} new videos")
         val done = try {
             matcher.refreshStale(matcher.matchNew(library, before, report), report)
@@ -295,9 +345,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         android.util.Log.i("Megh", "matching done: ${done.files.values.count { it != null }} matched, ${done.files.values.count { it == null }} not")
-        withContext(Dispatchers.IO) { metadataStore.save(done) }
-        metadata[email] = done
-        recompute()
+        // Nothing new and nothing stale: what's saved and on screen is already this.
+        if (done === before) return
+        report(done)
     }
 
     /**
@@ -330,7 +380,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.IO) {
                 before.entries.groupBy { it.key.account ?: _email.value }.forEach { (email, entries) ->
                     val history = WatchHistory(getApplication(), email ?: return@forEach)
-                    entries.forEach { (file, entry) -> if (entry != null) history.save(file.id, entry.copy(updatedAt = System.currentTimeMillis())) }
+                    // Exactly as it was, time included: an Undo isn't watching, so the
+                    // film keeps its place in Continue watching instead of jumping to the front.
+                    entries.forEach { (file, entry) -> if (entry != null) history.save(file.id, entry) }
                     history.forget(entries.filter { it.value == null }.map { it.key.id })
                 }
             }
@@ -365,7 +417,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     /** "Wrong match?": TMDb's other candidates for a title. */
     suspend fun candidates(kind: TitleKind, query: String): List<SearchResult> = withContext(Dispatchers.IO) {
         if (BuildConfig.TMDB_TOKEN.isBlank()) return@withContext emptyList()
-        runCatching { TmdbClient(http, BuildConfig.TMDB_TOKEN).search(kind, query) }.getOrDefault(emptyList())
+        runCatching { tmdb.search(kind, query) }.getOrDefault(emptyList())
     }
 
     /**
@@ -373,35 +425,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
      * unrecognised), and remembers that it was chosen by hand. Saved with
      * the account each file belongs to.
      */
-    fun rematch(files: List<DriveFile>, kind: TitleKind, choice: SearchResult?) {
-        viewModelScope.launch {
-            val info = if (choice != null) {
-                // Offline: leave the match as it was.
-                withContext(Dispatchers.IO) { runCatching { TmdbClient(http, BuildConfig.TMDB_TOKEN).details(kind, choice.id) }.getOrNull() }
-                    ?: return@launch
-            } else {
-                null
-            }
-            files.groupBy { it.account ?: _email.value }.forEach { (email, theirs) ->
-                if (email == null) return@forEach
-                val meta = metadata[email] ?: return@forEach
-                val updated = if (choice == null || info == null) {
-                    meta.copy(files = meta.files + theirs.associate { it.id to null })
-                } else {
-                    meta.copy(
-                        files = meta.files + theirs.associate { f ->
-                            val old = meta.files[f.id]
-                            f.id to FileMatch(kind, choice.id, old?.season, old?.episode, manual = true)
-                        },
-                        titles = meta.titles + (info.key to info),
-                    )
+    suspend fun rematch(files: List<DriveFile>, kind: TitleKind, choice: SearchResult?): Boolean =
+        viewModelScope.async {
+            if (files.isEmpty()) return@async false
+            val accounts = files.groupBy { it.account ?: _email.value }
+            val info = choice?.let { hit ->
+                val existing = _catalog.value.title(TitleInfo.keyOf(kind, hit.id))?.info
+                existing ?: withContext(Dispatchers.IO) {
+                    // A search hit already identifies the title. Missing artwork and credits
+                    // can be filled by refreshStale when the details endpoint recovers.
+                    runCatching { tmdb.details(kind, hit.id) }.getOrNull()
+                        ?: TitleInfo(kind, hit.id, hit.title, year = hit.year, posterPath = hit.posterPath,
+                            originalLanguage = hit.originalLanguage, releaseDate = hit.releaseDate ?: hit.firstAirDate)
                 }
-                metadata[email] = updated
-                withContext(Dispatchers.IO) { MetadataStore(getApplication(), email).save(updated) }
+            }
+            metadataWrites.withLock {
+                for ((email, theirs) in accounts) {
+                    if (email == null) return@async false
+                    val meta = metadata[email] ?: return@async false
+                    val updated = meta.withSelection(theirs.map { it.id }, info)
+                    withContext(Dispatchers.IO) { MetadataStore(getApplication(), email).save(updated) }
+                    if (metadata[email] !== meta) return@async false
+                    metadata[email] = updated
+                }
             }
             recompute()
-        }
-    }
+            info == null || files.all { _catalog.value.titleOf(it)?.info?.key == info.key }
+        }.await()
 
     companion object {
         /** The [view] that combines every account. */

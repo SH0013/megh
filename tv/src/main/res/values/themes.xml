@@ -2,6 +2,6 @@
 <resources>
     <style name="Theme.Megh.Tv" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/megh_night</item>
-        <item name="android:colorAccent">#9A86FF</item>
+        <item name="android:colorAccent">#FFFFFF</item>
     </style>
 </resources>

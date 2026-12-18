@@ -47,6 +47,14 @@ class SubtitlePlacementTest {
     }
 
     private val screen = 16f / 9f
+
+    @Test fun `zoom crops cinema bars encoded inside a 4K TV frame without double cropping scope`() {
+        assertEquals(1.35f, VideoFit.ZOOM.extraZoom(3840f / 2160, screen), 0.001f)
+        assertEquals(1f, VideoFit.ZOOM.extraZoom(3840f / 1600, screen), 0.001f)
+        assertEquals(1f, VideoFit.FIT.extraZoom(screen, screen), 0f)
+        assertEquals(1f, VideoFit.STRETCH.extraZoom(screen, screen), 0f)
+        assertEquals(1f, VideoFit.ZOOM.extraZoom(0f, screen), 0f)
+    }
     private val medium = 0.053f
 
     @Test

@@ -20,6 +20,32 @@ data class TrackOption(
     }
 }
 
+/** Audio tracks that read the same ("Telugu · DD+ 5.1" twice) get " (2)" so each can be told apart and remembered. */
+fun distinctAudio(options: List<TrackOption>): List<TrackOption> {
+    val audio = options.filter { it.kind == TrackKind.AUDIO }
+    val labels = dev.megh.core.drive.AudioLabel.distinct(audio.map { it.label })
+    val renamed = audio.zip(labels).associate { (option, label) -> option to label }
+    return options.map { option -> renamed[option]?.let { option.copy(label = it) } ?: option }
+}
+
+enum class VideoFit(val label: String, val explanation: String) {
+    FIT("Fit", "Show the entire picture in its original proportions"),
+    ZOOM("Zoom", "Crop to fill, including widescreen films in a 16:9 frame"),
+    STRETCH("Stretch", "Fill the screen by changing the proportions"),
+    FILL("Fill", "Crop to the screen edges without extra zoom"),
+    CUSTOM("Custom zoom", "Adjust magnification in Settings"),
+}
+
+/**
+ * Both engines already crop a scope file to fill. When the encoded frame is
+ * itself screen-shaped, that operation does nothing, even if the black bars
+ * are part of the pixels. Crop a typical 2.40:1 cinema picture in that case.
+ */
+internal fun VideoFit.extraZoom(videoAspect: Float, screenAspect: Float): Float {
+    if (this != VideoFit.ZOOM || videoAspect <= 0f || screenAspect <= 0f) return 1f
+    return if (kotlin.math.abs(videoAspect / screenAspect - 1f) < 0.05f) 1.35f else 1f
+}
+
 /**
  * The player surface PlayerActivity drives. Two implementations:
  * [Media3Engine] (hardware decoders, HDR/DV, passthrough — the default) and
@@ -39,7 +65,14 @@ interface PlaybackEngine {
 
     fun play()
 
-    fun togglePause()
+    fun pause()
+
+    fun setVideoFit(mode: VideoFit)
+
+    fun applyTuning(value: PlaybackTuning)
+
+    /** Current decoder formats, when reported by the backend. */
+    fun technicalInfo(): List<String>
 
     fun seekBy(deltaMs: Long)
 

@@ -1,5 +1,6 @@
 package dev.megh.tv.ui
 
+import dev.megh.tv.ui.theme.MeghShapes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -32,7 +33,7 @@ fun qrBitmap(text: String): ImageBitmap {
 
 @Composable
 fun QrCode(bitmap: ImageBitmap, description: String, size: Dp = 260.dp) {
-    Box(Modifier.clip(RoundedCornerShape(16.dp)).background(Color.White).padding(12.dp)) {
+    Box(Modifier.clip(MeghShapes.Surface).background(Color.White).padding(12.dp)) {
         Image(bitmap = bitmap, contentDescription = description, modifier = Modifier.size(size), filterQuality = FilterQuality.None)
     }
 }

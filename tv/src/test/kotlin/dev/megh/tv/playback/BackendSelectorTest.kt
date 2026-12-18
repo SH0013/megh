@@ -10,6 +10,28 @@ class BackendSelectorTest {
     private fun stream(mime: String, supported: Boolean = true, codecs: String? = null) =
         StreamInfo(mime, codecs, supported)
 
+    @Test fun av1FallbackRespectsDecoderSupportAndRememberedHevcCopy() {
+        val av1 = dev.megh.core.drive.DriveFile("a", "Movie.AV1.mkv", "video/x-matroska", account = "first")
+        val same = av1.copy(id = "b", name = "Movie.x265.mkv")
+        val other = av1.copy(id = "c", name = "Movie.HEVC.mkv", account = "second")
+        val copies = listOf(av1, other, same)
+        val unsupported = playableMkv.copy(video = listOf(stream("video/av01", false)))
+        assertEquals(other, BackendSelector.hevcAlternative(av1, copies, other.id, unsupported))
+        assertEquals(same, BackendSelector.hevcAlternative(av1, copies, av1.id, unsupported))
+        assertEquals(null, BackendSelector.hevcAlternative(av1, copies, null,
+            playableMkv.copy(video = listOf(stream("video/av01")))))
+        assertEquals(null, BackendSelector.hevcAlternative(av1, listOf(av1), null, unsupported))
+        assertEquals(null, BackendSelector.hevcAlternative(same, copies, null, null))
+        assertEquals(other, BackendSelector.hevcAlternative(av1, listOf(av1, other), null, null))
+    }
+
+    @Test fun unsupportedMovieCannotSilentlyPlayOnlySound() {
+        assertTrue(BackendSelector.missingPicture(playableMkv.copy(video = listOf(stream("video/av01", false))), true))
+        assertTrue(BackendSelector.missingPicture(playableMkv.copy(video = emptyList()), true))
+        assertFalse(BackendSelector.missingPicture(playableMkv.copy(video = emptyList()), false))
+        assertFalse(BackendSelector.missingPicture(playableMkv, true))
+    }
+
     private val playableMkv = ProbeReport(
         video = listOf(stream("video/hevc")),
         audio = listOf(stream("audio/eac3")),

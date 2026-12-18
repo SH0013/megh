@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180" viewBox="0 0 320 180">
+  <title>Megh TV</title>
+  <rect width="320" height="180" fill="black"/>
+  <path transform="translate(100 40)" stroke="white" stroke-width="14" stroke-linecap="round"
+        fill="none" d="M10 75L29 32C35 18 46 18 52 32L71 75M70 32C76 18 87 18 93 32L111 75M34 75L42 56"/>
+</svg>

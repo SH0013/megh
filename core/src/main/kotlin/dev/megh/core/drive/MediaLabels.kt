@@ -57,8 +57,11 @@ object MediaLabels {
      * image servers render any size asked for, as JPEG, EXIF-rotated.
      * Null when Drive has no thumbnail (e.g. unprocessed MKVs).
      */
-    fun sizedThumbnail(file: DriveFile, longestSidePx: Int): String? {
-        val link = file.thumbnailLink ?: return null
+    fun sizedThumbnail(file: DriveFile, longestSidePx: Int): String? = sizedThumbnail(file.thumbnailLink, longestSidePx)
+
+    /** [sizedThumbnail] for a link on its own (a newer one than the file's). */
+    fun sizedThumbnail(thumbnailLink: String?, longestSidePx: Int): String? {
+        val link = thumbnailLink ?: return null
         return if (SIZE_SUFFIX.containsMatchIn(link)) {
             link.replace(SIZE_SUFFIX, "=s$longestSidePx")
         } else {

@@ -33,9 +33,33 @@ object DriveImages {
             .memoryCache { MemoryCache.Builder(context).maxSizePercent(0.15).build() }
             .build()
 
-    /** A thumbnail request that carries the file's account, for combined libraries. */
-    fun request(context: Context, url: String, file: DriveFile): Any =
-        file.account?.let { ImageRequest.Builder(context).data(url).setHeader(ACCOUNT_HEADER, it).build() } ?: url
+    /**
+     * A thumbnail request that carries the file's account, for combined
+     * libraries. Cached by file and size, not by link: Drive signs a new link
+     * on every listing, so by link nothing was ever found again.
+     */
+    fun request(context: Context, url: String, file: DriveFile, sizePx: Int): Any {
+        val key = "drive-thumb:${file.id}:$sizePx:${file.modifiedTime.orEmpty()}"
+        return ImageRequest.Builder(context)
+            .data(url)
+            .memoryCacheKey(key)
+            .diskCacheKey(key)
+            .apply { file.account?.let { setHeader(ACCOUNT_HEADER, it) } }
+            .build()
+    }
+
+    /** The newest signed thumbnail links Drive gave, by file id; replaced whole after each listing. */
+    private val latestLinks = androidx.compose.runtime.mutableStateOf<Map<String, String>>(emptyMap())
+
+    /** [file]'s newest thumbnail link: a later listing's, or its own. */
+    fun thumbnailLink(file: DriveFile): String? = latestLinks.value[file.id] ?: file.thumbnailLink
+
+    /** After a listing in which only the links changed: show them without rebuilding the library. */
+    fun updateLinks(files: List<DriveFile>) {
+        val next = HashMap(latestLinks.value)
+        files.forEach { f -> f.thumbnailLink?.let { next[f.id] = it } }
+        latestLinks.value = next
+    }
 
     private class AuthInterceptor(private val tokens: Map<String, TokenProvider>) : Interceptor {
         override fun intercept(chain: Interceptor.Chain): Response {

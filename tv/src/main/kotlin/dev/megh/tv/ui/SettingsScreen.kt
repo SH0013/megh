@@ -14,6 +14,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import dev.megh.tv.library.WatchSyncer
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,6 +40,9 @@ import dev.megh.tv.BuildConfig
 import dev.megh.tv.R
 import dev.megh.tv.settings.AppSettings
 import dev.megh.tv.ui.theme.MeghColors
+import dev.megh.tv.ui.theme.MeghShapes
+import dev.megh.tv.ui.theme.MeghSpacing
+import dev.megh.tv.ui.theme.MeghType
 
 @Composable
 fun SettingsScreen(
@@ -60,8 +65,8 @@ fun SettingsScreen(
         SubtitleSettingsScreen(onBack = { showSubtitles = false })
         return
     }
-    Column(Modifier.fillMaxSize().padding(start = 40.dp, top = 32.dp, end = 40.dp)) {
-        Text("Settings", style = MaterialTheme.typography.displaySmall)
+    Column(Modifier.fillMaxSize().padding(start = MeghSpacing.Page, top = 32.dp, end = MeghSpacing.Page)) {
+        Text("Settings", style = MeghType.PageTitle)
         Spacer(Modifier.height(16.dp))
         LazyColumn(
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -132,7 +137,10 @@ fun SettingsScreen(
             }
             if (accounts.isNotEmpty()) item("sync") {
                 // Accounts signed in before Megh asked for its hidden Drive folder can't sync until signed in again.
-                val results = remember(accounts) { accounts.associateWith { dev.megh.tv.library.WatchSyncer.lastResult(context, it) } }
+                val revision by WatchSyncer.revision.collectAsState()
+                val results = remember(accounts, revision) { accounts.associateWith { WatchSyncer.lastResult(context, it) } }
+                val failed = results.filterValues { it == WatchSyncer.Result.FAILED }.keys
+                val last = failed.minOfOrNull { WatchSyncer.lastSuccess(context, it) } ?: 0L
                 val waiting = results.filterValues { it == dev.megh.tv.library.WatchSyncer.Result.NEEDS_SIGN_IN }.keys
                 val synced = results.count { it.value == dev.megh.tv.library.WatchSyncer.Result.SYNCED }
                 SettingRow(
@@ -140,10 +148,23 @@ fun SettingsScreen(
                     title = "Watch history on every TV",
                     subtitle = when {
                         waiting.isNotEmpty() -> "To include " + waiting.joinToString { it.substringBefore('@') } + ", choose Add account and sign in with it again"
-                        synced > 0 -> "On · Continue watching follows you to any TV signed in to the same account"
+                        failed.isNotEmpty() -> "Sync failed for " + failed.joinToString { it.substringBefore('@') } +
+                            if (last > 0 && failed.size == 1) " · Last synced " + java.text.DateFormat.getDateTimeInstance(
+                                java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(last))
+                            else " · Will retry automatically"
+                        synced == accounts.size -> "On · Continue watching follows you to any TV signed in to the same account"
                         else -> "Checking…"
                     },
                     onClick = { if (waiting.isNotEmpty()) onAddAccount() },
+                )
+            }
+            item("searchHistory") {
+                var save by remember { mutableStateOf(settings.saveSearches) }
+                SettingRow(
+                    icon = R.drawable.ic_search,
+                    title = "Save recent searches",
+                    subtitle = if (save) "On · Shared on this TV. Turning off clears the list." else "Off · Searches won’t be saved",
+                    onClick = { save = !save; settings.saveSearches = save },
                 )
             }
             item("framerate") {
@@ -207,29 +228,8 @@ fun SettingRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val shape = RoundedCornerShape(10.dp)
-    Surface(
-        onClick = onClick,
-        modifier = modifier.fillMaxWidth(),
-        shape = ClickableSurfaceDefaults.shape(shape),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.02f),
-        colors = ClickableSurfaceDefaults.colors(
-            containerColor = MeghColors.Surface,
-            contentColor = MeghColors.Text,
-            focusedContainerColor = Color.White,
-            focusedContentColor = Color.Black,
-        ),
-    ) {
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Icon(icon, size = 22.dp)
-            Spacer(Modifier.width(14.dp))
-            Column {
-                Text(title, style = MaterialTheme.typography.titleSmall)
-                // Follows the row's colour: grey at rest, dark grey on white when focused.
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = LocalContentColor.current.copy(alpha = 0.65f))
-            }
-        }
-    }
+    // Megh's list row, on the page's grey surface.
+    ListRow(onClick, title, modifier, subtitle = subtitle, icon = icon, onPanel = false)
 }
 
 @Composable
@@ -244,7 +244,7 @@ private fun AccountDialog(
     val focus = remember { FocusRequester() }
     Dialog(onDismissRequest = onDismiss) {
         Surface(
-            shape = RoundedCornerShape(14.dp),
+            shape = MeghShapes.Surface,
             colors = SurfaceDefaults.colors(containerColor = MeghColors.Surface, contentColor = MeghColors.Text),
         ) {
             Column(Modifier.padding(24.dp).width(380.dp)) {
@@ -255,7 +255,7 @@ private fun AccountDialog(
                 Spacer(Modifier.height(8.dp))
                 Text(
                     if (confirming) {
-                        "Megh forgets $email and gives up its Drive access. Sign in again to add it back."
+                        "Removing $email clears its watch history from this TV. Unsynced progress will be lost."
                     } else {
                         "Linked Google account"
                     },
@@ -266,15 +266,15 @@ private fun AccountDialog(
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     when {
                         confirming -> {
-                            MeghButton(onClick = onRemove, modifier = Modifier.focusRequester(focus)) { Text("Remove") }
-                            OutlinedButton(onClick = onDismiss) { Text("Cancel") }
+                            MeghButton(onClick = onDismiss, modifier = Modifier.focusRequester(focus)) { Text("Cancel") }
+                            MeghButton(onClick = onRemove) { Text("Remove") }
                         }
                         !isShown -> {
                             MeghButton(onClick = onShow, modifier = Modifier.focusRequester(focus)) { Text("Show this library") }
-                            OutlinedButton(onClick = { confirming = true }) { Text("Remove account") }
+                            MeghButton(onClick = { confirming = true }) { Text("Remove account") }
                         }
                         else -> {
-                            OutlinedButton(onClick = { confirming = true }, modifier = Modifier.focusRequester(focus)) { Text("Remove account") }
+                            MeghButton(onClick = { confirming = true }, modifier = Modifier.focusRequester(focus)) { Text("Remove account") }
                         }
                     }
                 }

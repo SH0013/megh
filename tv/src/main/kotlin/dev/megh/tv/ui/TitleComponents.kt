@@ -2,10 +2,18 @@ package dev.megh.tv.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,26 +37,46 @@ import dev.megh.core.tmdb.TmdbImages
 import dev.megh.tv.ui.theme.MeghColors
 import java.util.Locale
 
-val PosterWidth = 132.dp
-val PosterHeight = PosterWidth * 1.5f
+/**
+ * Big art (the hero, a page's backdrop): full colour depth, so dark skies
+ * don't band, fading in. The same request fetches it ahead of time (the
+ * hero's next picture), so the cached copy is found when it's shown.
+ */
+fun largeImageRequest(context: android.content.Context, url: String): coil.request.ImageRequest =
+    coil.request.ImageRequest.Builder(context)
+        .data(url)
+        .allowRgb565(false)
+        .bitmapConfig(android.graphics.Bitmap.Config.ARGB_8888)
+        .crossfade(dev.megh.tv.ui.theme.MeghMotion.MS)
+        // Its own entry: the loader caches RGB565 copies of the same picture for cards.
+        .memoryCacheKey("$url#full")
+        .build()
 
 /** An image from the web (TMDb), with the title in its place while loading or when there's none. */
 @Composable
-fun RemoteImage(url: String?, images: ImageLoader?, fallback: String, modifier: Modifier = Modifier) {
+fun RemoteImage(
+    url: String?, images: ImageLoader?, fallback: String, modifier: Modifier = Modifier,
+    alignment: Alignment = Alignment.Center,
+    /** Big art (hero, page backdrop): full colour depth, so dark skies don't band, and a soft fade in. */
+    large: Boolean = false,
+) {
     if (url == null || images == null) {
         TitleFallback(fallback, modifier)
         return
     }
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val model: Any = if (!large) url else remember(url) { largeImageRequest(context, url) }
     // Plain AsyncImage over the title, not SubcomposeAsyncImage: a sub-tree per
     // poster made scrolling rows stutter on the stick.
     var loaded by androidx.compose.runtime.remember(url) { androidx.compose.runtime.mutableStateOf(false) }
     Box(modifier) {
         if (!loaded) TitleFallback(fallback, Modifier.fillMaxSize())
         AsyncImage(
-            model = url,
+            model = model,
             imageLoader = images,
             contentDescription = null,
             contentScale = ContentScale.Crop,
+            alignment = alignment,
             modifier = Modifier.fillMaxSize(),
             onSuccess = { loaded = true },
         )
@@ -62,111 +90,86 @@ private fun TitleFallback(text: String, modifier: Modifier) {
     }
 }
 
-/** A film or show as a 2:3 poster, no caption: the hero above names what's focused. */
-@Composable
-fun PosterTile(
-    info: TitleInfo,
-    images: ImageLoader?,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    onFocused: () -> Unit = {},
-) {
-    Tile(PosterWidth, PosterHeight, onClick, modifier, onFocused = onFocused) {
-        RemoteImage(TmdbImages.poster(info.posterPath), images, info.displayTitle, Modifier.fillMaxSize())
-    }
-}
-
-/** A film or show's poster, with its menu (hold Select). */
-@Composable
-fun TitlePoster(title: Title, images: ImageLoader?, onClick: () -> Unit, modifier: Modifier = Modifier, onFocused: () -> Unit = {}) =
-    WithCardMenu(CardTarget(title.info.displayTitle, title.files, title)) {
-        PosterTile(title.info, images, onClick, modifier, onFocused)
-    }
-
 /**
- * A 16:9 card for something you're part-way through: TMDb's backdrop when the
- * file is a known title, Drive's own frame otherwise.
+ * The big picture behind a title page: the backdrop; else the poster standing
+ * sharp at the right on black (the page's words are on the left); else Drive's
+ * own frame.
  */
 @Composable
-fun BackdropTile(
-    file: DriveFile,
-    info: TitleInfo?,
-    caption: String,
-    images: ImageLoader?,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    onFocused: () -> Unit = {},
-    progress: Float? = null,
-) {
-    Tile(VideoCardWidth, VideoCardWidth * 9f / 16f, onClick, modifier, title = caption, onFocused = onFocused) {
-        Box(Modifier.fillMaxSize()) {
-            val backdrop = TmdbImages.backdrop(info?.backdropPath)
-            if (backdrop != null) {
-                RemoteImage(backdrop, images, caption, Modifier.fillMaxSize())
-            } else {
-                Thumbnail(file, images, Modifier.fillMaxSize())
-            }
-            if (progress != null) ProgressBar(progress, Modifier.align(Alignment.BottomStart))
+fun WideArt(backdrop: String?, poster: String?, file: DriveFile?, images: ImageLoader?, modifier: Modifier = Modifier, sizePx: Int = THUMB_PX, large: Boolean = false) {
+    Box(modifier) {
+        when {
+            backdrop != null -> RemoteImage(backdrop, images, "", Modifier.fillMaxSize(), large = large)
+            poster != null -> PosterOnBlack(poster, images, Modifier.fillMaxSize(), Alignment.CenterEnd, large = large)
+            file != null -> Thumbnail(file, images, Modifier.fillMaxSize(), sizePx = sizePx)
         }
     }
 }
 
-/** "2006 · ★ 6.2 · 2h 30m · Action, Drama". */
-fun TitleInfo.metaLine(): String = listOfNotNull(
-    year?.toString(),
-    rating?.let { "★ " + String.format(Locale.US, "%.1f", it) },
-    runtimeMinutes?.takeIf { it > 0 }?.let { MediaLabels.duration(it * 60_000L) },
-    genres.take(3).joinToString(", ").ifEmpty { null },
-).joinToString(" · ")
-
-/** What the hero shows for whatever has focus. */
-data class Featured(
-    val title: String,
-    /** The other-language title, when there is one. */
-    val subtitle: String?,
-    val meta: String,
-    val overview: String,
-    val backdrop: String?,
-    /** Drive's frame when TMDb has no picture. */
-    val file: DriveFile?,
-    /** The title's logo, shown instead of [title] when TMDb has one. */
-    val logo: String? = null,
-)
-
-fun TitleInfo.featured(file: DriveFile? = null) = Featured(
-    title = displayTitle,
-    subtitle = null,
-    meta = metaLine(),
-    overview = overview,
-    backdrop = TmdbImages.backdrop(backdropPath),
-    file = file,
-    logo = TmdbImages.logo(logoPath),
-)
-
+/**
+ * A title that has only a tall poster, in a wide frame: the whole poster,
+ * uncropped and sharp, on plain black. Centred on a card; at the right on a
+ * title page, where its left edge fades into the black so there's no seam.
+ * No blurred wash: on the stick it could only be a smear of colours.
+ */
+@Composable
+fun PosterOnBlack(
+    poster: String, images: ImageLoader?, modifier: Modifier = Modifier,
+    alignment: Alignment = Alignment.Center, large: Boolean = false,
+) {
+    Box(modifier.background(MeghColors.Night), contentAlignment = alignment) {
+        val fade = alignment == Alignment.CenterEnd
+        RemoteImage(
+            poster, images, "",
+            Modifier.fillMaxHeight().aspectRatio(2f / 3f).then(
+                if (!fade) Modifier else Modifier
+                    .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
+                    .drawWithContent {
+                        drawContent()
+                        drawRect(Brush.horizontalGradient(0f to Color.Transparent, 0.18f to Color.Black), blendMode = BlendMode.DstIn)
+                    },
+            ),
+            large = large,
+        )
+    }
+}
 /**
  * A title as Netflix shows it: its logo artwork where TMDb has one (left
  * aligned, at most [height] tall), else the name in large type. The name
  * stays until the logo has loaded, so nothing jumps.
  */
 @Composable
-fun TitleArt(name: String, logo: String?, images: ImageLoader?, modifier: Modifier = Modifier, height: androidx.compose.ui.unit.Dp = 96.dp, maxLines: Int = 2) {
-    // 0 loading, 1 shown, 2 too dark to read on black (the name in type instead).
+fun TitleArt(
+    name: String,
+    logo: String?,
+    images: ImageLoader?,
+    modifier: Modifier = Modifier,
+    height: androidx.compose.ui.unit.Dp = 96.dp,
+    maxLines: Int = 2,
+    style: androidx.compose.ui.text.TextStyle = MaterialTheme.typography.displaySmall,
+) {
+    // Keep dark logos legible against the scrim by using their alpha mask in white.
     var state by remember(logo) { mutableStateOf(0) }
     // The same height whether it ends up the name or the logo, so nothing below
     // jumps when the logo arrives (it loads after the page appears).
     Box(modifier.height(height), contentAlignment = Alignment.BottomStart) {
-        if (state != 1) {
-            Text(name, style = MaterialTheme.typography.displaySmall, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+        if (state == 0 || images == null) {
+            Text(name, style = style, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
         }
-        if (logo != null && images != null && state != 2) {
+        if (logo != null && images != null) {
+            val context = androidx.compose.ui.platform.LocalContext.current
             AsyncImage(
-                model = logo,
+                model = remember(logo, context) {
+                    coil.request.ImageRequest.Builder(context).data(logo).allowHardware(false).build()
+                },
                 imageLoader = images,
                 contentDescription = name,
                 contentScale = ContentScale.Fit,
                 alignment = Alignment.CenterStart,
                 // Invisible until judged, so a dark logo never flashes up.
-                alpha = if (state == 1) 1f else 0f,
+                alpha = if (state == 0) 0f else 1f,
+                colorFilter = if (state == 2) androidx.compose.ui.graphics.ColorFilter.tint(Color.White) else null,
+                onError = { state = 0 },
                 modifier = Modifier.height(height).fillMaxWidth(),
                 onSuccess = { result ->
                     val bitmap = (result.result.drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
@@ -194,14 +197,3 @@ private fun tooDarkOnBlack(bitmap: android.graphics.Bitmap): Boolean {
     if (small !== bitmap) small.recycle()
     return count > 0 && sum / count < 0.28
 }
-
-fun DriveFile.featured() = Featured(
-    title = MediaLabels.title(this),
-    subtitle = null,
-    meta = if (isVideo) MediaLabels.videoDetails(this) else MediaLabels.photoDetails(this),
-    overview = "",
-    backdrop = null,
-    file = this,
-)
-
-fun Title.featured() = info.featured()

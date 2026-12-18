@@ -38,7 +38,16 @@ class TitleMatcher(private val tmdb: TmdbClient) {
         start: Metadata,
         onProgress: suspend (Metadata) -> Unit,
     ): Metadata = withContext(Dispatchers.IO) {
-        val pending = snapshot.files.filter { it.isVideo && it.id !in start.files }
+        val pending = snapshot.files.filter { file ->
+            if (!file.isVideo) return@filter false
+            if (file.id !in start.files) return@filter true
+            // Recheck older automatic matches that dropped a named host. Never replace user choices.
+            val previous = start.files[file.id] ?: return@filter false
+            if (previous.manual || previous.kind != TitleKind.TV || !file.name.contains("with", true)) return@filter false
+            val guess = TitleParser.guess(file, snapshot.folderNames) as? TitleGuess.Episode ?: return@filter false
+            val title = start.titles[previous.titleKey] ?: return@filter false
+            TitleParser.hostMissing(guess.title, title.displayTitle)
+        }
         if (pending.isEmpty()) return@withContext start
 
         val lock = Mutex()
@@ -111,7 +120,10 @@ class TitleMatcher(private val tmdb: TmdbClient) {
     ): (Metadata) -> Metadata {
         // Every episode of a show shares one search, and each season one lookup.
         val hit = searches.getOrPut(guess.key) { Found(tmdb.match(guess)) }.result
-            ?: return { m -> m.copy(files = m.files + fileIds.associateWith { null }) }
+            ?: return { m ->
+                // An inconclusive lookup must not discard an existing match.
+                m.copy(files = m.files + fileIds.filterNot { it in m.files }.associateWith { null })
+            }
         val kind = if (guess is TitleGuess.Episode) TitleKind.TV else TitleKind.MOVIE
         val key = TitleInfo.keyOf(kind, hit.id)
         val info = cached(key) ?: tmdb.details(kind, hit.id)

@@ -46,4 +46,52 @@ class WatchTest {
         )
         assertEquals(listOf("b", "a"), Watch.continueWatching(entries, files).map { it.id })
     }
+
+    private val show = run {
+        fun ep(s: Int, e: Int) = Episode(s, e, null, listOf(DriveFile("s${s}e$e", "Show.S0${s}E$e.mkv", "video/x-matroska")))
+        Show(dev.megh.core.tmdb.TitleInfo(dev.megh.core.tmdb.TitleKind.TV, 7, "Show"),mapOf(1 to (1..3).map { ep(1, it) }, 2 to (1..2).map { ep(2, it) }))
+    }
+
+    @Test
+    fun `a show picks up where it was last watched, not at the first unwatched episode`() {
+        // E17 of season 1 in Continue watching, the episodes before it never played.
+        val up = Watch.upNext(show, mapOf("s1e3" to WatchEntry(10 * 60_000, episode, updatedAt = 5)))
+        assertEquals("s1e3", up.file.id)
+        assertEquals(10 * 60_000L, up.positionMs)
+    }
+
+    @Test
+    fun `after a finished episode comes the next, across seasons`() {
+        val entries = mapOf(
+            "s1e1" to WatchEntry(5 * 60_000, episode, updatedAt = 1), // part-watched long ago
+            "s1e3" to WatchEntry(episode, episode, updatedAt = 9), // just finished
+        )
+        assertEquals("s2e1", Watch.upNext(show, entries).file.id)
+        assertEquals(0L, Watch.upNext(show, entries).positionMs)
+    }
+
+    @Test
+    fun `a new show, or one watched to the end, starts at the first episode`() {
+        assertEquals("s1e1", Watch.upNext(show, emptyMap()).file.id)
+        assertEquals("s1e1", Watch.upNext(show, mapOf("s2e2" to WatchEntry(episode, episode, updatedAt = 1))).file.id)
+    }
+
+    @Test fun homePrefersNextSeasonThenSimilarUnwatchedFilmAfterFinale() {
+        val series = show.copy(info = show.info.copy(genres = listOf("Talk")),
+            seasons = show.seasons + (0 to listOf(Episode(0, 1, null, listOf(DriveFile("extra", "Extra.mkv", "video/x-matroska"))))))
+        fun film(id: Int, genre: String) = Title.Film(Movie(
+            dev.megh.core.tmdb.TitleInfo(dev.megh.core.tmdb.TitleKind.MOVIE, id, "Film $id", genres = listOf(genre)),
+            listOf(DriveFile("f$id", "Film.mkv", "video/x-matroska"))))
+        val recent = film(1, "Drama")
+        val similar = film(2, "Talk")
+        val catalog = Catalog(listOf(recent.movie, similar.movie), listOf(series), recentlyAdded = listOf(recent, similar))
+        val completed = WatchEntry(episode, episode, 10)
+        val endSeason = mapOf("s1e3" to completed)
+        assertEquals(Title.Series(series), catalog.homePick(endSeason))
+        assertEquals("s2e1", Watch.upNext(series, endSeason).file.id)
+        assertEquals(similar, catalog.homePick(mapOf("s2e2" to completed)))
+        assertEquals(recent, catalog.homePick(emptyMap()))
+        assertEquals(recent, catalog.homePick(mapOf("s2e2" to completed, "f2" to completed.copy(updatedAt = 1))))
+        assertEquals(Title.Series(series), catalog.homePick(mapOf("f2" to completed)))
+    }
 }

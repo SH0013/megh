@@ -57,6 +57,28 @@ class FolderTreeTest {
     }
 
     @Test
+    fun `a listing that differs only in signed thumbnail links counts as unchanged`() {
+        fun withLink(s: LibrarySnapshot, tag: String) = s.copy(files = s.files.map { it.copy(thumbnailLink = "https://lh3.googleusercontent.com/$tag/${it.id}=s220") })
+        val monday = withLink(snapshot, "sigA")
+        assert(withLink(snapshot, "sigB").sameApartFromThumbnails(monday))
+        assert(!snapshot.copy(files = snapshot.files.drop(1)).sameApartFromThumbnails(snapshot))
+        assert(!monday.copy(files = monday.files.map { if (it.id == "top") it.copy(name = "renamed.mp4") else it }).sameApartFromThumbnails(monday))
+        assert(!snapshot.copy(folderNames = snapshot.folderNames + ("x" to "New")).sameApartFromThumbnails(snapshot))
+        assert(!snapshot.sameApartFromThumbnails(null))
+    }
+
+    @Test
+    fun `a file listed twice, or shared with two accounts, shows once`() {
+        // The folder grid keys cards by file id and crashed on a repeat.
+        val twice = LibrarySnapshot(listOf(file("gd", "b1"), file("gd", "b1")), mapOf("b1" to "GD Flix"), "rootA", mapOf("b1" to "rootA"))
+        assertEquals(listOf("gd"), FolderTree(LibrarySnapshot.combine(mapOf("ann@gmail.com" to twice))).files("b1").map { it.id })
+        val shared = LibrarySnapshot(listOf(file("gd", "b1")), mapOf("b1" to "GD Flix"), "rootB", mapOf("b1" to "rootA"))
+        val both = LibrarySnapshot.combine(mapOf("ann@gmail.com" to twice, "bob@gmail.com" to shared))
+        assertEquals(listOf("gd"), both.files.map { it.id })
+        assertEquals("ann@gmail.com", both.files.single().account)
+    }
+
+    @Test
     fun `a library saved before folder parents were kept stays in its own My Drive`() {
         val old = LibrarySnapshot(listOf(file("f", "movies")), mapOf("movies" to "Movies"), "root")
         val tree = FolderTree(old)

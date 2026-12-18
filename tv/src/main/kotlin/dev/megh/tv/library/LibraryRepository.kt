@@ -20,10 +20,11 @@ data class LibraryState(
     /** Every video, for looking up Continue watching. */
     val videos: List<DriveFile> = emptyList(),
     /** A refresh is running. With content on screen it's a background refresh. */
+    val hasDocuments: Boolean = false,
     val loading: Boolean = false,
     val error: AccessError? = null,
 ) {
-    val isEmpty: Boolean get() = videoFolders.isEmpty() && photoFolders.isEmpty()
+    val isEmpty: Boolean get() = !hasDocuments && videoFolders.isEmpty() && photoFolders.isEmpty()
 }
 
 /**
@@ -100,6 +101,7 @@ class LibraryRepository(context: Context) {
                 recentVideos = MediaLibrary.recent(snapshot.files.filter { it.isVideo }),
                 recentPhotos = MediaLibrary.recent(snapshot.files.filter { !it.isVideo && it.isImage }),
                 videos = snapshot.files.filter { it.isVideo },
+                hasDocuments = snapshot.files.any { it.isPdf },
                 loading = loading,
                 error = error,
             )

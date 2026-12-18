@@ -1,6 +1,9 @@
 package dev.megh.tv.settings
 
 import android.content.Context
+import dev.megh.core.drive.DriveFile
+import dev.megh.core.media.Title
+import dev.megh.core.media.WatchEntry
 import dev.megh.core.media.Decade
 import dev.megh.core.media.LibraryFilter
 import dev.megh.core.media.SortOrder
@@ -72,6 +75,20 @@ inline fun <reified T : Enum<T>> parseEnum(name: String?, default: T): T =
 class AppSettings(context: Context) {
     private val prefs = context.getSharedPreferences("megh_ui", Context.MODE_PRIVATE)
 
+    // Drive IDs are stable across sorting and unique across accounts. A shared file
+    // appears only once in LibrarySnapshot.combine, even if several accounts own it.
+    fun rememberMovieCopy(film: Title.Film, file: DriveFile) {
+        prefs.edit().putString("movieCopy.${film.info.key}", file.id).apply()
+    }
+
+    fun movieCopy(film: Title.Film, watch: Map<String, WatchEntry>, explicitId: String? = null): DriveFile {
+        val saved = prefs.getString("movieCopy.${film.info.key}", null)
+        return film.files.firstOrNull { it.id == explicitId }
+            ?: film.files.firstOrNull { it.id == saved }
+            ?: film.files.filter { watch[it.id]?.resumable == true }.maxByOrNull { watch.getValue(it.id).updatedAt }
+            ?: film.files.first()
+    }
+
     var subtitleStyle: SubtitleStyle
         get() = SubtitleStyle(
             parseEnum(prefs.getString(KEY_SUB_SIZE, null), SubtitleSize.MEDIUM),
@@ -105,6 +122,10 @@ class AppSettings(context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_MATCH_FRAME_RATE, value).apply()
 
     /** English subtitles start on for films and shows in another language than the audio language (Telugu if unset). */
+    var autoplayNext: Boolean
+        get() = prefs.getBoolean("autoplay_next", true)
+        set(value) = prefs.edit().putBoolean("autoplay_next", value).apply()
+
     var englishSubtitles: Boolean
         get() = prefs.getBoolean(KEY_ENGLISH_SUBTITLES, true)
         set(value) = prefs.edit().putBoolean(KEY_ENGLISH_SUBTITLES, value).apply()
@@ -114,7 +135,15 @@ class AppSettings(context: Context) {
         get() = prefs.getString(KEY_RECENT_SEARCHES, null)?.split('\n')?.filter { it.isNotBlank() }.orEmpty()
         set(value) = prefs.edit().putString(KEY_RECENT_SEARCHES, value.joinToString("\n")).apply()
 
+    var saveSearches: Boolean
+        get() = prefs.getBoolean("saveSearches", true)
+        set(value) {
+            prefs.edit().putBoolean("saveSearches", value).apply()
+            if (!value) recentSearches = emptyList()
+        }
+
     fun addRecentSearch(query: String) {
+        if (!saveSearches || query.isBlank()) return
         recentSearches = (listOf(query) + recentSearches.filterNot { it.equals(query, ignoreCase = true) }).take(8)
     }
 

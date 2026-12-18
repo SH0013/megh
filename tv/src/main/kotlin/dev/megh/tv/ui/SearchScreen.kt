@@ -1,5 +1,6 @@
 package dev.megh.tv.ui
 
+import dev.megh.tv.ui.theme.MeghShapes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -14,10 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -35,7 +33,9 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.foundation.focusGroup
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -66,6 +66,7 @@ fun SearchScreen(
     tree: FolderTree?,
     images: ImageLoader?,
     recent: List<String>,
+    clearHistory: () -> Unit,
     onSearched: (String) -> Unit,
     onOpenTitle: (Title) -> Unit,
     onOpenPerson: (String) -> Unit,
@@ -73,62 +74,101 @@ fun SearchScreen(
     onOpenFile: (DriveFile, List<DriveFile>) -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
-    var results by remember { mutableStateOf(SearchResults()) }
+    var matches by remember(query, catalog, files, tree) { mutableStateOf<SearchResults?>(null) }
+    val results = matches
     var boxFocused by remember { mutableStateOf(false) }
     val box = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
-    val focusManager = LocalFocusManager.current
-    fun toResults() {
+    val resultGroup = remember { FocusRequester() }
+    var submitted by remember { mutableStateOf<String?>(null) }
+    fun toResults(value: String = query) {
         keyboard?.hide()
-        if (query.isNotBlank()) onSearched(query.trim())
-        focusManager.moveFocus(FocusDirection.Down)
+        if (value.isBlank()) return
+        onSearched(value.trim())
+        submitted = value
     }
 
-    // A short pause after typing before searching, so a 2 GB stick keeps up.
     LaunchedEffect(query, catalog, files, tree) {
+        val term = query.trim()
+        if (term.isEmpty()) return@LaunchedEffect
         delay(250)
-        results = withContext(Dispatchers.Default) { LibrarySearch.search(query, catalog, files, tree) }
+        matches = withContext(Dispatchers.Default) { LibrarySearch.search(term, catalog, files, tree) }
+    }
+    LaunchedEffect(submitted, results) {
+        if (submitted != query || results == null) return@LaunchedEffect
+        val target = if (results.isEmpty) box else resultGroup
+        repeat(8) {
+            androidx.compose.runtime.withFrameNanos { }
+            if (runCatching { target.requestFocus(FocusDirection.Enter) }.getOrDefault(false)) {
+                submitted = null
+                return@LaunchedEffect
+            }
+        }
+        submitted = null
     }
 
     Column(Modifier.fillMaxSize().padding(top = 32.dp)) {
-        BasicTextField(
-            value = query,
-            onValueChange = { query = it },
-            singleLine = true,
-            textStyle = MaterialTheme.typography.headlineSmall.copy(color = MeghColors.Text),
-            cursorBrush = SolidColor(Color.White),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            // The keyboard's Search (or Fire TV's Next) closes it and moves to the results.
-            keyboardActions = KeyboardActions(onSearch = { toResults() }, onNext = { toResults() }, onDone = { toResults() }),
-            modifier = Modifier
-                .padding(horizontal = 48.dp)
-                .fillMaxWidth(0.7f)
-                .focusRequester(box)
-                .onFocusChanged { boxFocused = it.isFocused }
-                .background(MeghColors.Surface, RoundedCornerShape(8.dp))
-                .border(2.dp, if (boxFocused) Color.White else MeghColors.SurfaceHigh, RoundedCornerShape(8.dp))
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            decorationBox = { field ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(R.drawable.ic_search, size = 24.dp, tint = MeghColors.TextMuted)
-                    Spacer(Modifier.width(12.dp))
-                    Box {
-                        if (query.isEmpty()) Text("Films, people, folders, files", style = MaterialTheme.typography.headlineSmall, color = MeghColors.TextMuted)
-                        field()
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            BasicTextField(
+                value = query,
+                onValueChange = { submitted = null; query = it },
+                singleLine = true,
+                textStyle = MaterialTheme.typography.headlineSmall.copy(color = MeghColors.Text),
+                cursorBrush = SolidColor(Color.White),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                // The keyboard's Search (or Fire TV's Next) closes it and moves to the results.
+                keyboardActions = KeyboardActions(onSearch = { toResults() }, onNext = { toResults() }, onDone = { toResults() }),
+                modifier = Modifier
+                    .padding(horizontal = 48.dp)
+                    .fillMaxWidth(0.7f)
+                    .focusRequester(box)
+                    .semantics { contentDescription = "Search library" }
+                    .onFocusChanged { boxFocused = it.isFocused }
+                    .background(MeghColors.Surface, MeghShapes.Surface)
+                    .border(2.dp, if (boxFocused) Color.White else MeghColors.SurfaceHigh, MeghShapes.Surface)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                decorationBox = { field ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(R.drawable.ic_search, size = 24.dp, tint = MeghColors.TextMuted)
+                        Spacer(Modifier.width(12.dp))
+                        Box {
+                            if (query.isEmpty()) Text("Films, people, folders, files", style = MaterialTheme.typography.headlineSmall, color = MeghColors.TextMuted)
+                            field()
+                        }
                     }
-                }
-            },
-        )
+                },
+            )
+            if (query.isNotEmpty()) MeghButton(onClick = {
+                submitted = null
+                query = ""
+                box.requestFocus()
+                keyboard?.show()
+            }) { Text("Clear search") }
+        }
         Spacer(Modifier.height(16.dp))
-        LazyColumn(contentPadding = PaddingValues(bottom = 48.dp), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+        LazyColumn(
+            modifier = Modifier.focusRequester(resultGroup).focusGroup(),
+            state = androidx.compose.runtime.key(query) { androidx.compose.foundation.lazy.rememberLazyListState() },
+            contentPadding = PaddingValues(bottom = 48.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
             if (query.isBlank()) {
                 if (recent.isNotEmpty()) {
                     item("recent") {
                         Section("Recent searches") {
-                            items(recent) { q -> MeghButton(onClick = { query = q }) { Text(q) } }
+                            items(recent) { q -> MeghButton(onClick = {
+                                box.requestFocus()
+                                query = q
+                                toResults(q)
+                            }) { Text(q) } }
+                            item { MeghButton(onClick = { box.requestFocus(); clearHistory() }) { Text("Clear history") } }
                         }
                     }
                 }
+                return@LazyColumn
+            }
+            if (results == null) {
+                item("pending") { Text("Searching…", color = MeghColors.TextMuted, modifier = Modifier.padding(start = 48.dp)) }
                 return@LazyColumn
             }
             if (results.isEmpty) {
@@ -139,7 +179,7 @@ fun SearchScreen(
                 if (titles.isNotEmpty()) item(heading) {
                     Section(heading) {
                         items(titles, key = { it.info.key }) { t ->
-                            TitlePoster(t, images, { onSearched(query.trim()); onOpenTitle(t) })
+                            TitleCard(t, images, { onSearched(query.trim()); onOpenTitle(t) }, SearchCardWidth)
                         }
                     }
                 }
@@ -181,30 +221,14 @@ fun SearchScreen(
     }
 }
 
+/** Search's cards: the same as a row's on the 960 dp screen. */
+private val SearchCardWidth = 206.dp
+
 @Composable
 private fun Section(title: String, content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
     Column {
-        Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = RowStart, bottom = 6.dp))
+        SectionTitle(title, Modifier.padding(start = RowStart, bottom = 6.dp))
         // The focused result sits at the row's start, earlier ones cut cleanly (as on Home).
-        CardRow(spacing = 14.dp, content = content)
-    }
-}
-
-/** Everything of one person's in the library, newest first. */
-@Composable
-fun PersonScreen(name: String, catalog: Catalog, images: ImageLoader?, onOpenTitle: (Title) -> Unit) {
-    val titles = remember(name, catalog) {
-        (catalog.movies.map { Title.Film(it) } + catalog.shows.map { Title.Series(it) })
-            .filter { name in it.info.cast }
-            .sortedByDescending { it.info.year ?: 0 }
-    }
-    GridPage(name, "${titles.size} in your library", PosterWidth, grabFocus = true) { first ->
-        gridItems(titles, key = { it.info.key }) { t ->
-            Column(Modifier.width(PosterWidth)) {
-                TitlePoster(t, images, { onOpenTitle(t) }, if (t == titles.first()) Modifier.focusRequester(first) else Modifier)
-                Spacer(Modifier.height(6.dp))
-                Text(listOfNotNull(t.info.year?.toString(), t.info.displayTitle).joinToString(" · "), style = MaterialTheme.typography.bodySmall, color = MeghColors.TextMuted, maxLines = 1)
-            }
-        }
+        CardRow(spacing = 16.dp, content = content)
     }
 }

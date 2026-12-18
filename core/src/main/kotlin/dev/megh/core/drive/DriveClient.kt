@@ -215,7 +215,13 @@ class DriveClient(
     }
 
     /** Whole file contents (photos). Videos stream instead — see [mediaUrl]. */
-    fun download(fileId: String): ByteArray {
+    fun download(fileId: String): ByteArray = withDownload(fileId) { it.readBytes() }
+
+    fun downloadTo(fileId: String, output: java.io.OutputStream) {
+        withDownload(fileId) { it.copyTo(output) }
+    }
+
+    private fun <T> withDownload(fileId: String, consume: (java.io.InputStream) -> T): T {
         val url = "$baseUrl/files/$fileId".toHttpUrl().newBuilder()
             .addQueryParameter("alt", "media")
             .addQueryParameter("supportsAllDrives", "true")
@@ -224,7 +230,8 @@ class DriveClient(
             if (!it.isSuccessful) {
                 throw DriveApiException("Drive API HTTP ${it.code}: ${it.body?.string().orEmpty()}", it.code)
             }
-            it.body?.bytes() ?: ByteArray(0)
+            val stream = it.body?.byteStream() ?: throw java.io.IOException("Empty Drive response")
+            consume(stream)
         }
     }
 

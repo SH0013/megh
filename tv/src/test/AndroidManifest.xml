@@ -1,0 +1,4 @@
+<manifest xmlns:tools="http://schemas.android.com/tools">
+    <!-- Mirror the TV app's API 25 guard. The UI tests never load native mpv. -->
+    <uses-sdk tools:overrideLibrary="dev.jdtech.mpv" />
+</manifest>

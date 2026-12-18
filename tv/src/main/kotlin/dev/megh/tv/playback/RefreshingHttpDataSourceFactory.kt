@@ -18,6 +18,7 @@ import dev.megh.tv.auth.TvTokenProvider
  * The blocking refresh runs on ExoPlayer's internal I/O thread, never the
  * UI thread.
  */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class RefreshingHttpDataSourceFactory(
     private val base: DefaultHttpDataSource.Factory,
     private val tokens: TvTokenProvider,

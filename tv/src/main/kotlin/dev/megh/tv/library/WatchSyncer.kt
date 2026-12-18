@@ -31,6 +31,10 @@ object WatchSyncer {
         FAILED,
     }
 
+    private val updates = kotlinx.coroutines.flow.MutableStateFlow(0L)
+    val revision: kotlinx.coroutines.flow.StateFlow<Long> = updates
+
+    @Synchronized
     fun sync(context: Context, email: String, drive: DriveClient): Result {
         val history = WatchHistory(context, email)
         return try {
@@ -49,6 +53,9 @@ object WatchSyncer {
         } catch (e: DriveApiException) {
             Log.i(TAG, "sync for an account: HTTP ${e.code}")
             remember(context, email, if (e.code == 403) Result.NEEDS_SIGN_IN else Result.FAILED)
+        } catch (e: kotlinx.serialization.SerializationException) {
+            // Never replace an unreadable remote history with just this device's entries.
+            remember(context, email, Result.FAILED)
         } catch (e: IOException) {
             remember(context, email, Result.FAILED)
         }
@@ -59,16 +66,19 @@ object WatchSyncer {
         prefs(context).getString(email, null)?.let { name -> Result.entries.firstOrNull { it.name == name } }
 
     private fun remember(context: Context, email: String, result: Result): Result {
-        // A failure doesn't overwrite a known permission problem or success with noise.
-        if (result != Result.FAILED) prefs(context).edit().putString(email, result.name).apply()
+        val edit = prefs(context).edit().putString(email, result.name)
+        if (result == Result.SYNCED) edit.putLong("success:$email", System.currentTimeMillis())
+        edit.apply()
+        updates.value++
+
         return result
     }
 
     private fun prefs(context: Context) = context.getSharedPreferences("megh_sync", Context.MODE_PRIVATE)
 
-    private fun decode(text: String): Map<String, WatchEntry> = try {
+    fun lastSuccess(context: Context, email: String): Long =
+        prefs(context).getLong("success:$email", 0L)
+
+    private fun decode(text: String): Map<String, WatchEntry> =
         json.decodeFromString(serializer, text)
-    } catch (_: Exception) {
-        emptyMap() // Unreadable: this TV's copy rewrites it.
-    }
 }

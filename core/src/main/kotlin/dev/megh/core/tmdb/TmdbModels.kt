@@ -29,7 +29,24 @@ data class TitleInfo(
     val detailsVersion: Int = 0,
     /** The title's logo (a transparent PNG), shown instead of plain text where there is one. */
     val logoPath: String? = null,
+    /**
+     * A second backdrop for Continue watching cards, so a card never repeats
+     * the picture the hero above it shows. Null when TMDb has only one.
+     */
+    val cardBackdropPath: String? = null,
+    /** The main backdrop has the title painted in (TMDb gives it a language). */
+    val backdropTitled: Boolean = false,
+    /**
+     * "2025-09-25": a film's release, or a show's latest episode (so a new
+     * season counts as new). For New releases; null for older details.
+     */
+    val releaseDate: String? = null,
+    /** Each of [cast]'s TMDb portrait, in the same order; null where TMDb has none. Empty before details 7. */
+    val castPhotos: List<String?> = emptyList(),
 ) {
+    /** The portrait of [cast]'s member [index], if TMDb has one. */
+    fun castPhoto(index: Int): String? = castPhotos.getOrNull(index)
+
     val key: String get() = keyOf(kind, id)
 
     /** What to call it on screen: English, the same everywhere. */
@@ -39,8 +56,8 @@ data class TitleInfo(
     val stale: Boolean get() = originalLanguage == null || detailsVersion < CURRENT_DETAILS
 
     companion object {
-        /** 2: everything in English. 3: with the title's logo. */
-        const val CURRENT_DETAILS = 3
+        /** 2: everything in English. 3: the title's logo. 5: a wordless card backdrop. 6: the release date. 7: cast portraits. */
+        const val CURRENT_DETAILS = 7
 
         fun keyOf(kind: TitleKind, id: Int) = "${kind.name.lowercase()}:$id"
     }
@@ -76,8 +93,16 @@ data class SearchResult(
 object TmdbImages {
     fun poster(path: String?): String? = path?.let { "https://image.tmdb.org/t/p/w342$it" }
     fun backdrop(path: String?): String? = path?.let { "https://image.tmdb.org/t/p/w780$it" }
+    /** For art across (nearly) the whole 1920-pixel screen: w780 there is blown up 2.4× and looks soft. */
+    fun backdropLarge(path: String?): String? = path?.let { "https://image.tmdb.org/t/p/w1280$it" }
+    /** A poster sharp enough to stand in for a missing backdrop at full height. */
+    fun posterLarge(path: String?): String? = path?.let { "https://image.tmdb.org/t/p/w780$it" }
     fun still(path: String?): String? = path?.let { "https://image.tmdb.org/t/p/w300$it" }
     fun logo(path: String?): String? = path?.let { "https://image.tmdb.org/t/p/w500$it" }
+    /** A logo small enough for a card's foot (about 160 dp wide), half the bytes of [logo]. */
+    fun logoCard(path: String?): String? = path?.let { "https://image.tmdb.org/t/p/w300$it" }
+    /** A cast portrait (2:3), sharp in a round frame up to about 120 dp on the 4K screen. */
+    fun profile(path: String?): String? = path?.let { "https://image.tmdb.org/t/p/w185$it" }
 }
 
 // --- Wire formats ---
@@ -89,7 +114,7 @@ internal data class SearchPage(val results: List<SearchResult> = emptyList())
 internal data class Genre(val name: String)
 
 @Serializable
-internal data class CastMember(val name: String)
+internal data class CastMember(val name: String, @SerialName("profile_path") val profilePath: String? = null)
 
 @Serializable
 internal data class Credits(val cast: List<CastMember> = emptyList())
@@ -120,6 +145,7 @@ internal data class Details(
     @SerialName("original_language") val originalLanguage: String? = null,
     @SerialName("release_date") val releaseDate: String? = null,
     @SerialName("first_air_date") val firstAirDate: String? = null,
+    @SerialName("last_air_date") val lastAirDate: String? = null,
     val overview: String? = null,
     @SerialName("poster_path") val posterPath: String? = null,
     @SerialName("backdrop_path") val backdropPath: String? = null,
@@ -140,7 +166,10 @@ internal data class ImageWire(
 )
 
 @Serializable
-internal data class ImagesWire(val logos: List<ImageWire> = emptyList())
+internal data class ImagesWire(
+    val logos: List<ImageWire> = emptyList(),
+    val backdrops: List<ImageWire> = emptyList(),
+)
 
 @Serializable
 internal data class EpisodeWire(

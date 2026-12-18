@@ -30,6 +30,7 @@ import coil.ImageLoader
 import dev.megh.core.AccessError
 import dev.megh.core.drive.DriveFile
 import dev.megh.core.drive.MediaLabels
+import dev.megh.core.drive.VideoBadges
 import dev.megh.core.media.WatchEntry
 import dev.megh.tv.R
 import dev.megh.tv.ui.theme.MeghColors
@@ -62,9 +63,18 @@ fun DetailsScreen(
             // The title is cleaned up; the real file name stays one glance away.
             Spacer(Modifier.height(4.dp))
             Text(file.name, style = MaterialTheme.typography.bodySmall, color = MeghColors.TextMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            // The resolution is in the line above already.
+            val badges = remember(file) {
+                val resolution = MediaLabels.resolution(file.videoMediaMetadata?.width, file.videoMediaMetadata?.height)
+                VideoBadges.of(file, includeAudio = false).filter { it != resolution }
+            }
+            if (badges.isNotEmpty()) {
+                Spacer(Modifier.height(12.dp))
+                Badges(badges)
+            }
             if (resume != null) {
                 Spacer(Modifier.height(16.dp))
-                ProgressBar(resume.progress, Modifier.width(240.dp).clip(RoundedCornerShape(2.dp)))
+                ProgressBar(resume.progress, Modifier.width(240.dp).clip(dev.megh.tv.ui.theme.MeghShapes.Pill))
             }
             Spacer(Modifier.height(24.dp))
             if (file.isDownloadable) {

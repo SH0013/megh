@@ -66,6 +66,7 @@ Every Maven group in `gradle/libs.versions.toml` must appear here
 | Media3 FFmpeg decoder, libmpv (above) | `org.jellyfin.media3`, `dev.jdtech.mpv` | `tv` | GPL-3.0 |
 | Material Icons (as vector drawables) | | `tv` | Apache-2.0 |
 | Sora typeface, copyright 2019 The Sora Project Authors | | `tv`, `companion` | SIL OFL 1.1 (text below the GPL) |
+| Inter typeface, copyright 2016 The Inter Project Authors | https://github.com/rsms/inter | `tv` | SIL OFL 1.1 (text below the GPL) |
 
 ## Data services
 

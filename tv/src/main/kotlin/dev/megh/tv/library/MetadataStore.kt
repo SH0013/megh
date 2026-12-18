@@ -41,7 +41,7 @@ class MetadataStore(context: Context, email: String) {
         file.parentFile?.mkdirs()
         val temp = File(file.parentFile, "${file.name}.tmp")
         temp.writeText(json.encodeToString(Metadata.serializer(), meta.copy(version = Metadata.VERSION)))
-        temp.renameTo(file)
+        if (!temp.renameTo(file)) throw java.io.IOException("Could not save title metadata")
     }
 
     fun delete() {

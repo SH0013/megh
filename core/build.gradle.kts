@@ -26,7 +26,7 @@ tasks.test {
 }
 
 tasks.processResources {
-    from(rootProject.files("LICENSE", "THIRD_PARTY_NOTICES.md", "branding/fonts/OFL.txt")) {
+    from(rootProject.files("LICENSE", "THIRD_PARTY_NOTICES.md", "branding/fonts/OFL.txt", "branding/fonts/Inter-OFL.txt")) {
         into("dev/megh/legal")
     }
 }

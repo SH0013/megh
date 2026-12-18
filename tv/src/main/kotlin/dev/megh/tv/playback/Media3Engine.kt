@@ -23,6 +23,8 @@ import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
+import androidx.media3.exoplayer.Renderer
+import androidx.media3.exoplayer.RenderersFactory
 import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
@@ -46,6 +48,7 @@ import dev.megh.tv.settings.SubtitleStyle
  * audio the device can't (DTS, DTS-HD, TrueHD, AC3/E-AC3, FLAC, ALAC, MP3,
  * AAC). Opus and Vorbis are left to Android's built-in decoders.
  */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class Media3Engine(
     context: Context,
     tokens: TvTokenProvider,
@@ -101,10 +104,32 @@ class Media3Engine(
     private var firstFrameShown = false
     private var playing: android.net.Uri? = null
 
+    @Volatile private var tuning = PlaybackTuning()
+
+    // Change the presentation clock at render time, leaving the encoded samples,
+    // the playback position and the hardware audio clock untouched.
+    private fun timedRenderer(delegate: Renderer): Renderer {
+        val kind = delegate.trackType
+        if (kind != C.TRACK_TYPE_VIDEO && kind != C.TRACK_TYPE_TEXT) return delegate
+        return object : Renderer by delegate {
+            private fun time(us: Long) = if (kind == C.TRACK_TYPE_VIDEO) tuning.videoTimeUs(us) else tuning.textTimeUs(us)
+            override fun render(positionUs: Long, elapsedRealtimeUs: Long) =
+                delegate.render(time(positionUs), elapsedRealtimeUs)
+
+            override fun getDurationToProgressUs(positionUs: Long, elapsedRealtimeUs: Long): Long =
+                delegate.getDurationToProgressUs(time(positionUs), elapsedRealtimeUs)
+        }
+    }
+
+    private val factory = DefaultRenderersFactory(context)
+        .setEnableDecoderFallback(true)
+        .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+
     private val player: ExoPlayer = ExoPlayer.Builder(
         context,
-        DefaultRenderersFactory(context)
-            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON),
+        RenderersFactory { handler, video, audio, text, metadata ->
+            factory.createRenderers(handler, video, audio, text, metadata).map(::timedRenderer).toTypedArray()
+        },
     )
         .setLoadControl(loadControl())
         .setMediaSourceFactory(
@@ -118,6 +143,7 @@ class Media3Engine(
         // Controls are Megh's own overlay, shared with mpv.
         playerView.useController = false
         playerView.player = player
+        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateZoom() }
         // Jump to the nearest keyframe rather than decoding up to 10 s of
         // frames to land exactly: over Drive, every second counts.
         player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
@@ -134,7 +160,10 @@ class Media3Engine(
                 showSubtitles()
             }
 
-            override fun onVideoSizeChanged(videoSize: VideoSize) = showSubtitles()
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                updateZoom()
+                showSubtitles()
+            }
 
             override fun onRenderedFirstFrame() {
                 firstFrameShown = true
@@ -182,6 +211,18 @@ class Media3Engine(
             }
         })
         player.addAnalyticsListener(object : AnalyticsListener {
+            override fun onAudioDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
+                Log.i(TAG, "audio decoder $decoderName")
+            }
+
+            override fun onAudioInputFormatChanged(eventTime: AnalyticsListener.EventTime, format: Format, decoderReuseEvaluation: DecoderReuseEvaluation?) {
+                Log.i(TAG, "audio ${format.sampleMimeType} ${format.channelCount}ch ${format.sampleRate}Hz")
+            }
+
+            override fun onAudioUnderrun(eventTime: AnalyticsListener.EventTime, bufferSize: Int, bufferSizeMs: Long, elapsedSinceLastFeedMs: Long) {
+                Log.w(TAG, "audio underrun after ${elapsedSinceLastFeedMs}ms, buffer ${bufferSizeMs}ms")
+            }
+
             override fun onVideoDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
                 Log.i(TAG, "video decoder $decoderName")
             }
@@ -269,30 +310,66 @@ class Media3Engine(
         }, "megh-seek-fix").start()
     }
 
+    private val ranges = DriveRanges(drive)
+
     /** Up to [length] bytes of the Drive file at [position]; blocking, off the main thread. */
-    private fun readRange(uri: android.net.Uri, position: Long, length: Int): ByteArray {
-        val source = drive.createDataSource()
-        try {
-            source.open(androidx.media3.datasource.DataSpec.Builder().setUri(uri).setPosition(position).setLength(length.toLong()).build())
-            val out = java.io.ByteArrayOutputStream(length)
-            val buffer = ByteArray(16 * 1024)
-            while (out.size() < length) {
-                val n = source.read(buffer, 0, minOf(buffer.size, length - out.size()))
-                if (n == C.RESULT_END_OF_INPUT) break
-                out.write(buffer, 0, n)
-            }
-            return out.toByteArray()
-        } finally {
-            source.close()
-        }
-    }
+    private fun readRange(uri: android.net.Uri, position: Long, length: Int): ByteArray = ranges.read(uri, position, length)
 
     override fun play() {
         player.playWhenReady = true
     }
 
-    override fun togglePause() {
-        player.playWhenReady = !player.playWhenReady
+    override fun pause() {
+        player.playWhenReady = false
+    }
+
+    override fun applyTuning(value: PlaybackTuning) {
+        val previous = tuning
+        tuning = value
+        if (previous.speed != value.speed) player.setPlaybackSpeed(value.speed / 100f)
+        setVideoFit(value.fit)
+    }
+
+    override fun technicalInfo() = buildList {
+        player.videoFormat?.let { v ->
+            add(listOfNotNull(v.sampleMimeType?.substringAfter('/')?.uppercase(),
+                if (v.width > 0 && v.height > 0) "${v.width} × ${v.height}" else null,
+                v.frameRate.takeIf { it > 0 }?.let { "%.2f fps".format(it) },
+                bitrateLabel(v.averageBitrate.toLong())).joinToString(" · "))
+        }
+        player.audioFormat?.let { a ->
+            add(listOfNotNull(if (a.sampleMimeType == "audio/mp4a-latm") "AAC" else a.sampleMimeType?.substringAfter('/')?.uppercase(),
+                a.channelCount.takeIf { it > 0 }?.let { "$it channels" },
+                a.sampleRate.takeIf { it > 0 }?.let { "$it Hz" },
+                bitrateLabel(a.averageBitrate.toLong())).joinToString(" · "))
+        }
+    }.filter { it.isNotBlank() }
+
+    private var videoFit = VideoFit.FIT
+
+    override fun setVideoFit(mode: VideoFit) {
+        videoFit = mode
+        playerView.resizeMode = when (mode) {
+            VideoFit.FIT, VideoFit.CUSTOM -> androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FIT
+            VideoFit.ZOOM, VideoFit.FILL -> androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+            VideoFit.STRETCH -> androidx.media3.ui.AspectRatioFrameLayout.RESIZE_MODE_FILL
+        }
+        updateZoom()
+        showSubtitles()
+    }
+
+    private fun updateZoom() {
+        if (released || root.width == 0 || root.height == 0) return
+        val size = player.videoSize
+        val aspect = if (size.height == 0) 0f else size.width * size.pixelWidthHeightRatio / size.height
+        val scale = if (videoFit == VideoFit.CUSTOM) tuning.zoom / 100f else videoFit.extraZoom(aspect, root.width.toFloat() / root.height)
+        // Resize the surface's parent, keeping the independent subtitle and controls layers intact.
+        val width = if (scale == 1f) ViewGroup.LayoutParams.MATCH_PARENT else (root.width * scale).toInt()
+        val height = if (scale == 1f) ViewGroup.LayoutParams.MATCH_PARENT else (root.height * scale).toInt()
+        val params = playerView.layoutParams
+        if (params.width != width || params.height != height) {
+            playerView.layoutParams = FrameLayout.LayoutParams(width, height, android.view.Gravity.CENTER)
+        }
     }
 
     override fun seekBy(deltaMs: Long) {
@@ -324,15 +401,21 @@ class Media3Engine(
                 if (!group.isTrackSupported(i)) continue
                 val selected = group.isTrackSelected(i)
                 if (kind == TrackKind.SUBTITLE && selected) textSelected = true
-                // The name provider can repeat itself ("Stereo, Stereo").
-                val label = trackNames.getTrackName(group.getTrackFormat(i)).split(", ").distinct().joinToString(", ")
+                val format = group.getTrackFormat(i)
+                val label = if (kind == TrackKind.AUDIO) {
+                    // From the stream's format only: a track's title is where release groups put their tags.
+                    dev.megh.core.drive.AudioLabel.of(format.language, format.sampleMimeType ?: format.codecs, format.channelCount.takeIf { it > 0 })
+                } else {
+                    // The name provider can repeat itself ("Stereo, Stereo").
+                    trackNames.getTrackName(format).split(", ").distinct().joinToString(", ")
+                }
                 options += TrackOption(kind, "$groupIndex:$i", label, selected)
             }
         }
         if (options.any { it.kind == TrackKind.SUBTITLE }) {
             options += TrackOption(TrackKind.SUBTITLE, TrackOption.OFF_ID, "Off", !textSelected)
         }
-        return options
+        return distinctAudio(options)
     }
 
     override fun select(track: TrackOption) {
@@ -382,7 +465,7 @@ class Media3Engine(
         }
         val size = player.videoSize
         val metrics = subtitles.resources.displayMetrics
-        val line = if (size.height == 0) {
+        val line = if (size.height == 0 || videoFit != VideoFit.FIT) {
             null
         } else {
             SubtitlePlacement.lineBelowPicture(
@@ -469,7 +552,7 @@ class Media3Engine(
                 target += StreamInfo(
                     mimeType = format.sampleMimeType ?: format.containerMimeType ?: "unknown",
                     codecs = format.codecs,
-                    supported = group.isTrackSupported(i),
+                    supported = group.isTrackSupported(i) || group.isTrackSelected(i),
                 )
             }
         }

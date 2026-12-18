@@ -1,5 +1,6 @@
 package dev.megh.tv.ui
 
+import dev.megh.tv.ui.theme.MeghType
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -43,7 +44,7 @@ import dev.megh.core.media.WatchEntry
 import dev.megh.core.tmdb.TmdbImages
 import dev.megh.tv.R
 import dev.megh.tv.ui.theme.MeghColors
-import kotlinx.coroutines.delay
+import androidx.compose.runtime.withFrameNanos
 
 /**
  * Drive's own folders, like a file explorer: subfolders first, then what's
@@ -71,13 +72,13 @@ fun FolderBrowserScreen(
         if (byDate) inHere.sortedByDescending { it.createdTime ?: it.modifiedTime ?: "" } else inHere
     }
     val videos = files.filter { it.isVideo }
-    val photos = files.filter { it.isImage }
+    val photos = remember(files) { PhotoActivity.availablePhotos(files) }
     val first = remember { FocusRequester() }
 
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.padding(start = 48.dp, top = 32.dp, end = 48.dp, bottom = 8.dp)) {
             val crumbs = folderId?.let(tree::path).orEmpty()
-            Text(crumbs.lastOrNull()?.name ?: "Folders", style = MaterialTheme.typography.displaySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(crumbs.lastOrNull()?.name ?: "Folders", style = MeghType.PageTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
                 if (crumbs.size > 1) crumbs.dropLast(1).joinToString("  ›  ") { it.name } else summary(folders.size, files.size),
                 style = MaterialTheme.typography.bodyMedium,
@@ -110,7 +111,10 @@ fun FolderBrowserScreen(
                                 Text("Slideshow")
                             }
                         }
-                        MeghButton(onClick = { byDate = !byDate }) { Text(if (byDate) "Sort: Newest first" else "Sort: A–Z") }
+                        MeghButton(
+                            onClick = { byDate = !byDate },
+                            modifier = if (folders.isEmpty() && videos.isEmpty() && photos.isEmpty()) Modifier.focusRequester(first) else Modifier,
+                        ) { Text(if (byDate) "Sort: Newest first" else "Sort: A–Z") }
                     }
                 }
             }
@@ -125,8 +129,8 @@ fun FolderBrowserScreen(
     LaunchedEffect(grabFocus, folders, files.isEmpty()) {
         // The grid may not be laid out on the first try.
         if (grabFocus) repeat(10) {
+            withFrameNanos { }
             if (runCatching { first.requestFocus(FocusDirection.Enter) }.getOrDefault(false)) return@LaunchedEffect
-            delay(50)
         }
     }
 }
@@ -150,7 +154,7 @@ private fun FolderCard(folder: FolderNode, tree: FolderTree, catalog: Catalog, i
         Box(Modifier.fillMaxSize().background(MeghColors.Surface)) {
             if (backdrop != null) RemoteImage(backdrop, images, folder.name, Modifier.fillMaxSize())
             else if (cover != null) Thumbnail(cover, images, Modifier.fillMaxSize())
-            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.3f to Color.Transparent, 1f to Color(0xB3000000))))
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.3f to Color.Transparent, 1f to MeghColors.Scrim)))
             Icon(R.drawable.ic_folder, size = 22.dp, modifier = Modifier.align(Alignment.BottomStart).padding(8.dp), tint = Color.White)
         }
     }
@@ -165,8 +169,11 @@ private fun FileCard(file: DriveFile, catalog: Catalog, images: ImageLoader?, pr
     WithCardMenu(CardTarget(caption, listOf(file), title)) { Tile(VideoCardWidth, VideoCardWidth * 9f / 16f, onClick, title = caption, subtitle = if (info != null) file.name else fileKind(file)) {
         Box(Modifier.fillMaxSize()) {
             val backdrop = TmdbImages.backdrop(info?.backdropPath)
+            val poster = TmdbImages.poster(info?.posterPath)
             when {
                 backdrop != null -> RemoteImage(backdrop, images, caption, Modifier.fillMaxSize())
+                // A known film with only a poster: that, not Drive's frame (often the censor certificate).
+                poster != null -> PosterOnBlack(poster, images, Modifier.fillMaxSize())
                 file.isPdf -> Box(Modifier.fillMaxSize().background(MeghColors.Surface), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text("PDF", style = MaterialTheme.typography.headlineSmall)

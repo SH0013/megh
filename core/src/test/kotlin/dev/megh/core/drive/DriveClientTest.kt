@@ -128,6 +128,15 @@ class DriveClientTest {
     }
 
     @Test
+    fun `pdf streams to the supplied destination`() {
+        val data = ByteArray(128000) { (it % 251).toByte() }
+        server.enqueue(MockResponse().setBody(okio.Buffer().write(data)))
+        val output = java.io.ByteArrayOutputStream()
+        client.downloadTo("pdf", output)
+        assertTrue(data.contentEquals(output.toByteArray()))
+    }
+
+    @Test
     fun `photo download returns bytes and also retries a 401`() {
         server.enqueue(MockResponse().setResponseCode(401))
         server.enqueue(MockResponse().setBody(okio.Buffer().write(byteArrayOf(1, 2, 3))))

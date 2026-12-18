@@ -1,5 +1,6 @@
 package dev.megh.tv.pairing
 
+import dev.megh.tv.ui.theme.MeghShapes
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -206,7 +207,7 @@ class SignInActivity : ComponentActivity() {
     @Composable
     private fun Step(number: String, text: String) {
         Row(Modifier.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(24.dp).clip(RoundedCornerShape(12.dp)).background(MeghColors.Indigo), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(24.dp).clip(MeghShapes.Circle).background(MeghColors.Brand), contentAlignment = Alignment.Center) {
                 Text(number, style = MaterialTheme.typography.labelMedium, color = Color.White)
             }
             Spacer(Modifier.width(12.dp))

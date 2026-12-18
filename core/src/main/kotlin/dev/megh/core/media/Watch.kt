@@ -23,6 +23,10 @@ data class WatchEntry(
 }
 
 object Watch {
+    /** A source change keeps the latest timeline, even across accounts. */
+    fun movieResume(files: List<DriveFile>, entries: Map<String, WatchEntry>): WatchEntry? =
+        files.mapNotNull { entries[it.id] }.maxByOrNull { it.updatedAt }?.takeIf { it.resumable }
+
     /** Less than this in, and starting over loses nothing. */
     const val MIN_RESUME_MS = 30_000L
 
@@ -47,5 +51,28 @@ object Watch {
             .sortedByDescending { it.value.updatedAt }
             .mapNotNull { byId[it.key] }
             .take(limit)
+    }
+
+    /** What a show's Resume / Play button plays: which episode, which file, and from where. */
+    data class UpNext(val episode: Episode, val file: DriveFile, val positionMs: Long)
+
+    /**
+     * Where a show picks up: the episode watched last, part-way through, or
+     * the one after it once finished. Episodes skipped earlier don't count, as
+     * on Netflix. Never watched, or the last one done: the first episode.
+     */
+    fun upNext(show: Show, entries: Map<String, WatchEntry>): UpNext {
+        val all = show.episodes
+        val episodes = all.filterNot { it.isSpecial }.ifEmpty { all }
+        val first = episodes.first()
+        val last = all
+            .flatMap { e -> e.files.mapNotNull { f -> entries[f.id]?.let { Triple(e, f, it) } } }
+            .maxByOrNull { it.third.updatedAt }
+            ?: return UpNext(first, first.best, 0)
+        val (episode, file, entry) = last
+        if (!entry.finished) return UpNext(episode, file, if (entry.resumable) entry.positionMs else 0)
+        // A special can be resumed, but never queue it after a regular season.
+        val next = episodes.getOrNull(episodes.indexOf(episode) + 1) ?: return UpNext(first, first.best, 0)
+        return UpNext(next, next.best, entries[next.best.id]?.takeIf { it.resumable }?.positionMs ?: 0)
     }
 }

@@ -1,5 +1,7 @@
 package dev.megh.tv.ui
 
+import dev.megh.tv.ui.theme.MeghType
+import dev.megh.tv.ui.theme.MeghShapes
 import android.util.TypedValue
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn
@@ -63,14 +65,14 @@ fun SubtitleSettingsScreen(onBack: () -> Unit) {
     }
 
     Column(Modifier.fillMaxSize().padding(start = 40.dp, top = 28.dp, end = 40.dp)) {
-        Text("Subtitles", style = MaterialTheme.typography.displaySmall)
+        Text("Subtitles", style = MeghType.PageTitle)
         Spacer(Modifier.height(12.dp))
         // A bright-to-dark sample, so legibility shows against any scene.
         Box(
             Modifier
                 .fillMaxWidth(0.7f)
                 .height(150.dp)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(MeghShapes.Surface)
                 .background(Brush.horizontalGradient(listOf(Color(0xFFE8E4DA), Color(0xFF6E7F92), Color(0xFF101418)))),
         ) {
             if (style.position == SubtitlePosition.BELOW_PICTURE) {

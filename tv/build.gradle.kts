@@ -19,6 +19,10 @@ val webClientSecret: String = localProps.getProperty("megh.webClientSecret") ?: 
 // TMDb API Read Access Token for posters and details; without one, Megh shows Drive's own names.
 val tmdbToken: String = localProps.getProperty("megh.tmdbToken") ?: ""
 
+// Keep a side-by-side device test out of tv-install.ps1's normal upgrade path.
+val browseTestApp = providers.gradleProperty("browseTestApp").orNull?.toBooleanStrict() ?: false
+if (browseTestApp) layout.buildDirectory.set(file("build/preview"))
+
 android {
     signingConfigs {
         // docs/ACCESS.md: release key from local.properties, kept out of the repo.
@@ -42,14 +46,18 @@ android {
     compileSdk = 36
 
     defaultConfig {
-        applicationId = "dev.megh.tv"
+        applicationId = providers.gradleProperty("meghApplicationId").orNull ?: "dev.megh.cinema"
         // 25 = Fire OS 6 (Fire TV Stick 4K 2018 and similar). libmpv needs 26:
         // the manifest overrides its minSdk and MpvEngine.isSupported gates it.
         minSdk = 25
         targetSdk = 34
         // Raise on every build given to others: Fire TV only re-reads the icon when it changes.
-        versionCode = 2
-        versionName = "0.1.0-m1"
+        versionCode = providers.gradleProperty("meghVersionCode").orNull?.toInt() ?: 18
+        manifestPlaceholders["meghLabel"] = if (browseTestApp) "Megh Preview" else "@string/app_name"
+        if (browseTestApp) {
+            applicationIdSuffix = ".browsetest"
+        }
+        versionName = "0.1.0-m2"
         buildConfigField("String", "OAUTH_CLIENT_ID", "\"$oauthClientId\"")
         buildConfigField("String", "WEB_CLIENT_ID", "\"$webClientId\"")
         buildConfigField("String", "WEB_CLIENT_SECRET", "\"$webClientSecret\"")
@@ -74,6 +82,11 @@ android {
     buildFeatures {
         buildConfig = true
         compose = true
+    }
+
+    testOptions.unitTests {
+        isIncludeAndroidResources = true
+        all { it.systemProperty("robolectric.dependency.repo.url", "https://repo.maven.apache.org/maven2") }
     }
 
     // libmpv + FFmpeg are ~35 MB of native code per ABI: one APK per ABI
@@ -121,4 +134,7 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
 
     testImplementation(libs.junit)
+    testImplementation("org.robolectric:robolectric:4.15.1")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

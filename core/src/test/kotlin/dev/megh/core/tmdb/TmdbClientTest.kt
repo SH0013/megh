@@ -15,14 +15,46 @@ class TmdbClientTest {
 
     @After fun stop() = server.shutdown()
 
-    private fun details(originalLanguage: String, translations: String, logos: String = "") = """
+    private fun details(originalLanguage: String, translations: String, logos: String = "", backdrops: String = "") = """
         {"id":80922,"title":"Ranam","original_title":"రణం","original_language":"$originalLanguage",
          "release_date":"2006-02-10","overview":"English overview.","poster_path":"/p.jpg","backdrop_path":"/b.jpg",
          "vote_average":6.2,"runtime":150,"genres":[{"name":"Action"}],
-         "credits":{"cast":[{"name":"Gopichand"}]},
+         "credits":{"cast":[{"name":"Gopichand","profile_path":"/gopi.jpg"},{"name":"Trisha"}]},
          "translations":{"translations":[$translations]},
-         "images":{"logos":[$logos]}}
+         "images":{"logos":[$logos],"backdrops":[$backdrops]}}
     """.trimIndent()
+
+    @Test
+    fun `the card backdrop is another wordless picture than the hero's`() {
+        val main = """{"file_path":"/b.jpg","iso_639_1":null,"vote_average":9.0}"""
+        val titled = """{"file_path":"/titled.jpg","iso_639_1":"te","vote_average":8.0}"""
+        val wordless = """{"file_path":"/plain.jpg","iso_639_1":null,"vote_average":3.0}"""
+        server.enqueue(MockResponse().setBody(details("te", "", backdrops = "$main,$titled,$wordless")))
+        assertEquals("/plain.jpg", client.details(TitleKind.MOVIE, 1).cardBackdropPath)
+        // Only one with the title painted in: the card would show the name twice.
+        server.enqueue(MockResponse().setBody(details("te", "", backdrops = "$main,$titled")))
+        assertNull(client.details(TitleKind.MOVIE, 1).cardBackdropPath)
+        // Only the hero's own picture: no second one to use.
+        server.enqueue(MockResponse().setBody(details("te", "", backdrops = main)))
+        val only = client.details(TitleKind.MOVIE, 1)
+        assertNull(only.cardBackdropPath)
+        assertEquals(false, only.backdropTitled)
+        // The hero's picture has the title painted in: noted, so a card using it adds no name.
+        val mainTitled = """{"file_path":"/b.jpg","iso_639_1":"te","vote_average":9.0}"""
+        server.enqueue(MockResponse().setBody(details("te", "", backdrops = mainTitled)))
+        assertTrue(client.details(TitleKind.MOVIE, 1).backdropTitled)
+    }
+
+    @Test
+    fun `each cast member keeps their portrait, in order`() {
+        server.enqueue(MockResponse().setBody(details("te", "")))
+        val info = client.details(TitleKind.MOVIE, 1)
+        assertEquals(listOf("Gopichand", "Trisha"), info.cast)
+        assertEquals("/gopi.jpg", info.castPhoto(0))
+        assertNull(info.castPhoto(1))
+        assertNull(info.castPhoto(5))
+        assertEquals("https://image.tmdb.org/t/p/w185/gopi.jpg", TmdbImages.profile(info.castPhoto(0)))
+    }
 
     @Test
     fun `the English logo wins, then a wordless one, then the film's own language`() {

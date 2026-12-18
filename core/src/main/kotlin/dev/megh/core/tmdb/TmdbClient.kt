@@ -48,6 +48,12 @@ class TmdbClient(
         val logo = listOf("en", null, d.originalLanguage).firstNotNullOfOrNull { lang ->
             d.images.logos.filter { it.language == lang }.maxByOrNull { it.votes }
         }
+        // Another picture than the hero's for Continue watching. Wordless only:
+        // the card puts the logo on it, and a picture with the title painted
+        // in showed the name twice (Andhrawala).
+        val cardBackdrop = d.images.backdrops
+            .filter { it.filePath != d.backdropPath && it.language == null }
+            .maxByOrNull { it.votes }
         val local = d.translations.translations.firstOrNull { it.language == preferred }?.data
         val localTitle = (local?.title ?: local?.name)?.takeIf { it.isNotBlank() }
             ?: (d.originalTitle ?: d.originalName)?.takeIf { d.originalLanguage == preferred && it.isNotBlank() }
@@ -65,9 +71,13 @@ class TmdbClient(
             runtimeMinutes = d.runtime ?: d.episodeRunTime.firstOrNull(),
             genres = d.genres.map { it.name },
             cast = d.credits.cast.take(8).map { it.name },
+            castPhotos = d.credits.cast.take(8).map { it.profilePath },
             originalLanguage = d.originalLanguage,
             detailsVersion = TitleInfo.CURRENT_DETAILS,
             logoPath = logo?.filePath,
+            cardBackdropPath = cardBackdrop?.filePath,
+            backdropTitled = d.images.backdrops.any { it.filePath == d.backdropPath && it.language != null },
+            releaseDate = (if (kind == TitleKind.TV) d.lastAirDate ?: d.firstAirDate else d.releaseDate)?.takeIf { it.isNotBlank() },
         )
     }
 
@@ -105,7 +115,11 @@ class TmdbClient(
             if (year != null && firstWord.length >= 4 && firstWord != simple) add(firstWord to year)
         }
         for ((query, y) in queries) {
-            TmdbMatching.best(guess.title, year, search(kind, query, y), guess.language)?.let { return it }
+            val results = search(kind, query, y)
+            val candidates = if (kind != TitleKind.TV) results else results.filterNot {
+                TitleParser.hostMissing(guess.title, it.title) && TitleParser.hostMissing(guess.title, it.originalTitle)
+            }
+            TmdbMatching.best(guess.title, year, candidates, guess.language)?.let { return it }
         }
         return null
     }
