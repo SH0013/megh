@@ -1,4 +1,4 @@
-<img src="branding/megh-lockup.png" alt="megh" width="320">
+<img src="branding/megh-tv.svg" alt="Megh" width="200">
 
 **Browse your Google Drive on Android TV or Fire TV.**
 
