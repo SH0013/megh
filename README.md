@@ -1,27 +1,26 @@
 <img src="branding/megh-lockup.png" alt="megh" width="320">
 
-A native Android TV / Fire TV app that turns your Google Drive into a
-Netflix-style library, with **no server**: sign in once with a code, and your
-films, shows, videos and photos are on the TV.
+**Browse your Google Drive on Android TV or Fire TV.**
 
-- Who can use it and how to share it: [`docs/ACCESS.md`](docs/ACCESS.md)
-- Running it on your own Google project: [`docs/GOOGLE-CLOUD-OAUTH-SETUP.md`](docs/GOOGLE-CLOUD-OAUTH-SETUP.md)
-- Brand: [`branding/README.md`](branding/README.md) · Licences: [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)
+Megh lets you open a folder of family photos or play a home video on the big
+screen using just the TV remote. Your files stay in Drive. You don't need to
+copy them to the TV or run a separate media server.
 
-## What it does
+## How it works
 
-- **Sign-in without a phone app:** the TV shows a code; you sign in on any
-  phone or computer at Megh's page, and the TV receives the result through an
-  encrypted relay.
-- **A real library:** files are matched to TMDb (posters, logos, cast,
-  English titles), grouped into films and shows with seasons and specials,
-  browsable as rows, filtered with one-press pickers, searched by title,
-  actor or file name. Several Google accounts can be combined.
-- **Folders** mirror Drive as it is, for everything else (home videos, photos,
-  PDFs).
-- **Player:** resume, separate audio and subtitle choices, English subtitles
-  for other-language titles, previous/next episode, watch history shared by
-  every TV on the account.
+1. **Pair the TV.** Enter the code shown on your TV on a phone or computer and sign in with Google. No companion app is required.
+2. **Find a file.** Browse the same folders you use in Drive, switch between connected accounts, or search by filename.
+3. **Pick up where you left off.** Resume a video on another connected TV and adjust audio and subtitles with the remote.
+
+For films and shows in your own collection, Megh uses TMDb to identify titles,
+add artwork and group episodes by season. Megh supplies no media catalog.
+
+## Getting started
+
+- [Who can sign in and how to share access](docs/ACCESS.md)
+- [Set up your own Google Cloud project](docs/GOOGLE-CLOUD-OAUTH-SETUP.md)
+- [Build the TV app](#build)
+- [Brand assets](branding/README.md) · [Third-party licences](THIRD_PARTY_NOTICES.md)
 
 ## TV remote shortcuts
 
