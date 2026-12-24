@@ -7,6 +7,14 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SubtitleChoiceTest {
+    @Test fun duplicateEnglishTracksRestoreByOccurrenceAcrossFiles() {
+        val first = distinctTracks(listOf(sub("3", "English"), sub("4", "English")))
+        val second = distinctTracks(listOf(sub("5", "English"), sub("6", "English")))
+        assertEquals("English (2)", first.last().label)
+        assertEquals("6", SubtitleChoice.toTurnOn(second, first.last().label)?.id)
+        assertEquals("5", SubtitleChoice.fallback(second.take(1), first.last().label)?.id)
+    }
+
     private fun sub(id: String, label: String) = TrackOption(TrackKind.SUBTITLE, id, label, false)
     private val off = TrackOption(TrackKind.SUBTITLE, TrackOption.OFF_ID, "Off", true)
     private val audio = TrackOption(TrackKind.AUDIO, "0:0", "English, Stereo", true)

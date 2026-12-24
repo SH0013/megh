@@ -78,11 +78,13 @@ internal fun BrowseLandingScreen(
     val scope = rememberCoroutineScope()
     val play = remember { FocusRequester() }
     val first = remember { FocusRequester() }
+    var browsing by remember { mutableStateOf(false) }
     var atTop by remember { mutableStateOf(false) }
     // Back from anywhere below the bar: to the top, onto the current tab. On the bar, Back leaves as before.
     BackHandler(enabled = active && !atTop) {
         scope.launch {
             highlighted = null
+            browsing = false
             list.scrollToItem(0)
             selectedTab.focusWhenPlaced()
         }
@@ -93,6 +95,7 @@ internal fun BrowseLandingScreen(
     // Scrolling is by whole rows, not by the focused card: the landing view (bar, tools, hero,
     // first row, all whole) while focus is up there, and below it the focused row moves to the top.
     fun show(item: Int) {
+        browsing = home && item > heroIndex + 1
         scope.launch {
             if (home) list.animateScrollToItem((item - heroIndex - 1).coerceAtLeast(0))
             else if (item <= heroIndex + 1) list.animateScrollToItem(0)
@@ -105,6 +108,18 @@ internal fun BrowseLandingScreen(
             BoxWithConstraints(Modifier.fillMaxSize().onFocusChanged { holdsFocus = it.hasFocus }) {
                 val width = maxWidth
                 val height = maxHeight
+                // Reserve exactly one shelf beneath the opening artwork on Home.
+                val gap = 8.dp
+                val headingHeight = with(density) { MeghType.SectionTitle.lineHeight.toDp() }
+                val shelfHeight = headingHeight + 28.dp + cardHeight(homeCardWidth(width))
+                val homeHero = height - NavHeight - gap * 2 - shelfHeight
+                val twoRows = homeHero - shelfHeight - gap
+                val shrink = browsing && twoRows >= 166.dp
+                val compact = home && (shrink || homeHero < heroBlockHeight(2))
+                val heroHeight by androidx.compose.animation.core.animateDpAsState(
+                    if (shrink) twoRows else homeHero, animationSpec = androidx.compose.animation.core.tween(180),
+                    label = "Home artwork height",
+                )
                 HeroBackdrop(hero, images, visible = home || landing)
                 val shelves: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {
                     rows.forEachIndexed { index, row ->
@@ -112,7 +127,7 @@ internal fun BrowseLandingScreen(
                             TitleRow(row, width, images, watch, onTitle, { onGrid(row.seeAll, false) },
                                 if (index == 0) first else null,
                                 Modifier.onFocusChanged { if (it.hasFocus) show(index + heroIndex + 1) },
-                                onHighlight = { if (home) highlighted = it })
+                                onHighlight = { if (home) highlighted = it }, compact = home)
                         }
                     }
                     driveRows.forEachIndexed { index, row ->
@@ -124,12 +139,12 @@ internal fun BrowseLandingScreen(
                 }
                 val above = NavHeight + LandingGap + (if (tools != null) ToolsHeight + LandingGap else 0.dp)
                 val room = height - above - LandingGap - rowBlockHeight(width)
-                val storyLines = if (tools != null) 1 else 2
+                val storyLines = if (tools != null || compact) 1 else 2
                 val header: @Composable () -> Unit = {
                     if (hero != null) {
                         BrowseHero(
                             hero, images, onPlay, onTitle, play,
-                            Modifier.fillMaxWidth().height(maxOf(room, heroBlockHeight(storyLines)))
+                            Modifier.fillMaxWidth().height(if (home) heroHeight else maxOf(room, heroBlockHeight(storyLines)))
                                 .onFocusChanged {
                                     heroFocused = it.hasFocus
                                     if (it.hasFocus) {
@@ -138,17 +153,18 @@ internal fun BrowseLandingScreen(
                                     }
                                 },
                             page = page, pages = if (home) 1 else featured.size, fullBleed = true,
-                            storyLines = storyLines, action = action, contextLine = contextLine,
+                            storyLines = storyLines, action = action, contextLine = contextLine, compact = compact,
                         )
                     } else Spacer(Modifier.height(0.dp))
                 }
                 if (home) {
-                    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(LandingGap)) {
+                    val homeGap = gap
+                    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(homeGap)) {
                         navigation { atTop = it; if (it) highlighted = null }
                         header()
                         LazyColumn(
                             Modifier.fillMaxWidth().weight(1f), state = list,
-                            verticalArrangement = Arrangement.spacedBy(LandingGap), content = shelves,
+                            verticalArrangement = Arrangement.spacedBy(homeGap), content = shelves,
                         )
                     }
                 } else {

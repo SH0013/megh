@@ -203,6 +203,8 @@ class PlayerActivity : ComponentActivity(), PlaybackEngine.Listener {
         /** A picture for the loading screen: the episode's still or the title's backdrop (TMDb). */
         val backdrop: String? = null,
         val film: dev.megh.core.media.Title.Film? = null,
+        val logo: String? = null,
+        val season: Int? = null,
     )
 
     private lateinit var container: FrameLayout
@@ -640,12 +642,14 @@ class PlayerActivity : ComponentActivity(), PlaybackEngine.Listener {
         // This video's own choice, else the one made in this show's other episodes.
         val showKey = item.showKey
         val audio = chosenAudio ?: showKey?.let(showTracks::audio)
-        val subtitle = chosenSubtitle ?: showKey?.let(showTracks::subtitle)
+        val subtitle = showKey?.let { showTracks.seasonSubtitle(it, item.season) }
+            ?: chosenSubtitle ?: showKey?.let(showTracks::subtitle)
         subtitle?.takeIf { it != OFF_LABEL }?.let { lastSubtitle = it }
         // Selection applies asynchronously: remember what audio is now meant to play.
         var audioNow = tracks.firstOrNull { it.kind == TrackKind.AUDIO && it.selected }?.label
         listOf(TrackKind.AUDIO to audio, TrackKind.SUBTITLE to subtitle).forEach { (kind, label) ->
             val match = tracks.firstOrNull { it.kind == kind && it.label == label }
+                ?: label?.takeIf { kind == TrackKind.SUBTITLE }?.let { SubtitleChoice.fallback(tracks, it) }
                 // Audio saved under the older label form ("Telugu, 5.1 surround"): the same language still counts.
                 ?: label?.takeIf { kind == TrackKind.AUDIO }?.let { saved -> sameLanguage(tracks, saved) }
                 ?: return@forEach
@@ -705,9 +709,9 @@ class PlayerActivity : ComponentActivity(), PlaybackEngine.Listener {
             chosenSubtitle = track.label
             if (track.id != TrackOption.OFF_ID) lastSubtitle = track.label
         }
-        // The rest of the show follows this choice.
+        // Audio follows the show. Subtitle ordering can differ from season to season.
         item.showKey?.let {
-            showTracks.save(it, audio = chosenAudio.takeIf { track.kind == TrackKind.AUDIO }, subtitle = chosenSubtitle.takeIf { track.kind == TrackKind.SUBTITLE })
+            showTracks.save(it, audio = chosenAudio.takeIf { track.kind == TrackKind.AUDIO }, subtitle = chosenSubtitle.takeIf { track.kind == TrackKind.SUBTITLE }, season = item.season)
         }
         saveProgress()
     }
@@ -1182,7 +1186,7 @@ class PlayerActivity : ComponentActivity(), PlaybackEngine.Listener {
                 controlsVisible && started && failure == null && !panelOpen, Modifier.fillMaxSize(),
                 fadeIn(androidx.compose.animation.core.tween(MeghMotion.MS)), fadeOut(androidx.compose.animation.core.tween(MeghMotion.MS)),
             ) {
-                Controls(seekTarget ?: position, duration, playing, seeking = seekTarget != null)
+                Controls(seekTarget ?: position, duration, playing, buffering, seeking = seekTarget != null)
             }
             failure?.let { (title, message) ->
                 Box(Modifier.fillMaxSize().background(MeghColors.Night)) {
@@ -1214,6 +1218,9 @@ class PlayerActivity : ComponentActivity(), PlaybackEngine.Listener {
             }
             if (fitOpen) FitPanel(Modifier.align(Alignment.BottomCenter))
             if (tracksOpen) {
+                if (panelKind == TrackKind.SUBTITLE) {
+                    SubtitlePreview(subtitleStyle, Modifier.align(Alignment.TopCenter).padding(top = 20.dp).width(480.dp).height(94.dp))
+                }
                 TracksPanel(Modifier.align(Alignment.BottomCenter))
             }
             if (chaptersOpen && chapters.isNotEmpty()) {
@@ -1284,7 +1291,7 @@ class PlayerActivity : ComponentActivity(), PlaybackEngine.Listener {
      * remote works as before.
      */
     @Composable
-    private fun Controls(position: Long, duration: Long, playing: Boolean, seeking: Boolean) {
+    private fun Controls(position: Long, duration: Long, playing: Boolean, buffering: Boolean, seeking: Boolean) {
         val parts = remember { (item.title ?: MediaLabels.title(item.file)).split(" · ", limit = 3) }
         val named = remember { Regex("""^(.*) \((\d{4})\)$""").find(parts.first()) }
         val name = named?.groupValues?.get(1) ?: parts.first()
@@ -1297,18 +1304,30 @@ class PlayerActivity : ComponentActivity(), PlaybackEngine.Listener {
         val clock = MaterialTheme.typography.bodyMedium.copy(fontSize = 16.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Medium).tabular()
         val dimmed = onButtons && !seeking
         Box(Modifier.fillMaxSize()) {
-            Box(Modifier.fillMaxWidth().height(180.dp).background(Brush.verticalGradient(listOf(MeghColors.Scrim, Color.Transparent))))
+            val paused = !playing && !seeking && !buffering
+            if (paused) {
+                Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(
+                    listOf(Color.Black.copy(alpha = .64f), Color.Transparent),
+                )))
+            } else {
+                Box(Modifier.fillMaxWidth().height(180.dp).background(Brush.verticalGradient(listOf(MeghColors.Scrim, Color.Transparent))))
+            }
             Column(
-                Modifier.align(Alignment.TopStart).padding(top = 40.dp, start = 64.dp).fillMaxWidth(0.6f),
+                modifier = if (paused) Modifier.align(Alignment.CenterStart).padding(start = 64.dp).fillMaxWidth(.6f)
+                    else Modifier.align(Alignment.TopStart).padding(top = 40.dp, start = 64.dp).fillMaxWidth(.6f),
             ) {
-                Text(
+                if (paused) {
+                    TitleArt(name, item.logo, loadingImages, Modifier.fillMaxWidth(.78f), height = 72.dp,
+                        style = MaterialTheme.typography.displaySmall.copy(color = Color.White))
+                    Spacer(Modifier.height(6.dp))
+                } else Text(
                     name,
                     style = MaterialTheme.typography.headlineSmall.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold),
                     color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
                 if (subtitle != null) Text(
                     subtitle, style = MaterialTheme.typography.bodyMedium,
-                    color = MeghColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = if (paused) Color.White else MeghColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
             Column(
@@ -1527,10 +1546,9 @@ class PlayerActivity : ComponentActivity(), PlaybackEngine.Listener {
                         }
                     }
                     PanelColumn("Subtitle style", Modifier.weight(1f)) {
-                        PanelRow("Size", false, { restyle(subtitleStyle.copy(size = subtitleStyle.size.next())) }, Modifier, value = subtitleStyle.size.label)
-                        PanelRow("Colour", false, { restyle(subtitleStyle.copy(color = subtitleStyle.color.next())) }, Modifier, value = subtitleStyle.color.label)
-                        PanelRow("Position", false, { restyle(subtitleStyle.copy(position = subtitleStyle.position.next())) }, Modifier, value = subtitleStyle.position.label)
-                        PanelRow("Background", false, { restyle(subtitleStyle.copy(background = subtitleStyle.background.next())) }, Modifier, value = subtitleStyle.background.label)
+                        subtitleChoices(subtitleStyle, ::restyle).forEach { option ->
+                            ListRow(option.change, option.label, trailing = option.value)
+                        }
                     }
                 }
             }

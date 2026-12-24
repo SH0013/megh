@@ -170,7 +170,7 @@ private fun Shell(
             val number = episode?.let { if (it.isSpecial) it.label else "S${it.season}E${it.episode}" }
             val name = listOfNotNull(title.info.displayTitle, number, episodeName)
             // The show's backdrop (the same picture Home shows, so it's cached): an episode still is too small to fill the screen.
-            PlayerActivity.Item(file, name.joinToString(" · "), title.info.originalLanguage, title.info.key, TmdbImages.backdropLarge(title.info.backdropPath))
+            PlayerActivity.Item(file, name.joinToString(" · "), title.info.originalLanguage, title.info.key, TmdbImages.backdropLarge(title.info.backdropPath), logo = TmdbImages.logo(title.info.logoPath), season = episode?.season)
         }
         is Title.Film -> PlayerActivity.Item(
             file,
@@ -178,6 +178,7 @@ private fun Shell(
             title.info.originalLanguage,
             backdrop = TmdbImages.backdropLarge(title.info.backdropPath),
             film = title,
+            logo = TmdbImages.logo(title.info.logoPath),
         )
         null -> PlayerActivity.Item(file)
     }
@@ -322,7 +323,7 @@ private fun Shell(
     }
     val homeDrive = remember(catalog, library) {
         listOfNotNull(
-            library.recentVideos.takeIf { everything.isEmpty() && it.isNotEmpty() }?.let { v -> DriveRow("recentFiles", "Recently added", v.take(30)) { openFile(it, v) } },
+            library.recentVideos.filterNot { it.id in catalog.bonusVideoIds }.takeIf { everything.isEmpty() && it.isNotEmpty() }?.let { v -> DriveRow("recentFiles", "Recently added", v.take(30)) { openFile(it, v) } },
             personal.takeIf { it.isNotEmpty() }?.let { v -> DriveRow("personal", "Your videos", v) { openFile(it, v) } },
             library.recentPhotos.takeIf { it.isNotEmpty() }?.let { v -> DriveRow("photos", "Photos", v.take(30)) { openFile(it, v) } },
         )
@@ -374,8 +375,9 @@ private fun Shell(
                         onAction = vm::retry,
                     )
                     landing -> androidx.compose.runtime.key(tab, view) {
-                        val rows = remember(collection, watch) {
-                            if (isShow) dev.megh.core.media.LibraryRows.build(collection, watch, maxActors = 4, maxGenres = 4)
+                        val rows = remember(collection, watch, catalog) {
+                            if (tab == Tab.HOME) dev.megh.core.media.LibraryRows.home(catalog, collection, watch)
+                            else if (isShow) dev.megh.core.media.LibraryRows.build(collection, watch, maxActors = 4, maxGenres = 4)
                             else dev.megh.core.media.LibraryRows.build(collection, watch)
                         }
                         BrowseLandingScreen(

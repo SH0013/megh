@@ -69,6 +69,7 @@ fun TitleCard(
     watched: Boolean = false,
     /** The line under the card in focus; the title's facts ("Action · 2014 · 2h 42m") by default. */
     caption: String? = null,
+    showCaption: Boolean = true,
     onFocus: (Boolean) -> Unit = {},
 ) {
     var focused by remember { mutableStateOf(false) }
@@ -80,7 +81,7 @@ fun TitleCard(
         }, onFocus = { focused = it; onFocus(it) }) {
             TitleCardArt(title, images, progress, watched)
         }
-        Text(
+        if (showCaption) Text(
             if (focused) caption ?: title.browseMeta("  ·  ") else "",
             style = MeghType.Meta, color = MeghColors.TextSecondary,
             maxLines = 1, overflow = TextOverflow.Ellipsis,

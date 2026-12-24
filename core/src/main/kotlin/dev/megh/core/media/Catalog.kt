@@ -140,6 +140,7 @@ data class Catalog(
     val newReleases: List<Title> = emptyList(),
     /** The library's own biggest genres, each with its films. */
     val genres: List<Pair<String, List<Movie>>> = emptyList(),
+    val bonusVideoIds: Set<String> = emptySet(),
 ) {
     val isEmpty: Boolean get() = movies.isEmpty() && shows.isEmpty() && personalVideos.isEmpty() && photos.isEmpty()
 
@@ -198,6 +199,7 @@ data class Catalog(
 
     /** The film or show a file belongs to, for Details. */
     fun titleOf(file: DriveFile): Title? = byFile[file.id]
+    internal fun titleOf(fileId: String): Title? = byFile[fileId]
 
     companion object {
         /** How far back counts as new: this year and the two before. */
@@ -223,7 +225,9 @@ data class Catalog(
         }
 
         fun build(snapshot: LibrarySnapshot, meta: Metadata, genreRows: Int = 5, today: String = today()): Catalog {
-            val videos = snapshot.files.filter { it.isVideo }
+            // Suppress old automatic matches on the first cached render, even offline.
+            val bonus = snapshot.bonusVideoIds()
+            val videos = snapshot.files.filter { it.isVideo && (it.id !in bonus || meta.files[it.id]?.manual == true) }
             val matched = videos.mapNotNull { file ->
                 val match = meta.files[file.id] ?: return@mapNotNull null
                 val info = meta.titles[match.titleKey] ?: return@mapNotNull null
@@ -259,7 +263,7 @@ data class Catalog(
                 .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.info.displayTitle })
 
             val inShows = specials.values.flatten().map { it.id }.toSet()
-            val others = snapshot.files.filter { it.id !in matchedIds && it.id !in inShows }
+            val others = snapshot.files.filter { it.id !in matchedIds && it.id !in inShows && it.id !in bonus }
             val rows = MediaLibrary.group(others, snapshot.folderNames, snapshot.rootFolderId, snapshot.accountRoots.keys)
 
             val titles: List<Title> = movies.map { Title.Film(it) } + shows.map { Title.Series(it) }
@@ -274,6 +278,7 @@ data class Catalog(
             return Catalog(
                 movies = movies,
                 shows = shows,
+                bonusVideoIds = bonus,
                 personalVideos = rows.filter { it.videos.isNotEmpty() },
                 photos = rows.filter { it.photos.isNotEmpty() },
                 recentlyAdded = titles.sortedByDescending { it.addedAt }.take(30),

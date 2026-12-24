@@ -102,6 +102,8 @@ internal fun continueProgress(title: Title, watch: Map<String, WatchEntry>): Flo
 }
 
 /** A row from its heading to below its cards' caption line: what the home page leaves room for. */
+internal fun homeCardWidth(screenWidth: Dp): Dp = (screenWidth - RowStart * 2 - 16.dp * 4) / 5
+
 internal fun rowBlockHeight(screenWidth: Dp): Dp = 26.dp + 28.dp + cardHeight(rowCardWidth(screenWidth)) + CardCaptionHeight
 
 /**
@@ -116,8 +118,9 @@ internal fun TitleRow(
     onOpen: (Title) -> Unit, onAll: () -> Unit, first: FocusRequester?,
     modifier: Modifier = Modifier,
     onHighlight: (Title) -> Unit = {},
+    compact: Boolean = false,
 ) {
-    val width = rowCardWidth(screenWidth)
+    val width = if (compact) homeCardWidth(screenWidth) else rowCardWidth(screenWidth)
     var last by rememberSaveable { mutableStateOf<String?>(null) }
     val restore = remember { FocusRequester() }
     val state = rememberLazyListState(cacheWindow = remember {
@@ -152,19 +155,19 @@ internal fun TitleRow(
                 // Derived, so a focus move rebuilds only the cards that change, not the whole row.
                 val isLast by remember(id) { derivedStateOf { last == id } }
                 val progress = remember(title, watch) { if (continuing) continueProgress(title, watch) else null }
-                val caption = remember(title, watch) { if (continuing) continueCaption(title, watch) else null }
+                val caption = remember(title, watch) { if (continuing && !compact) continueCaption(title, watch) else null }
                 val watched = remember(title, watch) { LibraryQuery.state(title, watch) == WatchFilter.WATCHED }
                 TitleCard(
                     title, images, { onOpen(title) }, width,
                     Modifier
                         .then(if (isLast) Modifier.focusRequester(restore) else Modifier)
                         .then(if (first != null && index == 0) Modifier.focusRequester(first) else Modifier),
-                    progress = progress, watched = watched && !continuing, caption = caption,
+                    progress = progress, watched = watched && !continuing, caption = caption, showCaption = !compact,
                     onFocus = { if (it) { last = id; onHighlight(title) } },
                 )
             }
             // Only when the row runs past the screen: after two films a big empty tile looks unfinished.
-            if (row.titles.size >= SEE_ALL_MIN) item("all") {
+            if (row.canExpand && row.titles.size >= SEE_ALL_MIN) item("all") {
                 Column(Modifier.width(width)) {
                     BrowseTile(null, onAll, Modifier.size(width, cardHeight(width))
                         .then(if (last == "all") Modifier.focusRequester(restore) else Modifier),

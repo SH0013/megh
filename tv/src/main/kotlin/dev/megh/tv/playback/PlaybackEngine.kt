@@ -20,12 +20,15 @@ data class TrackOption(
     }
 }
 
-/** Audio tracks that read the same ("Telugu · DD+ 5.1" twice) get " (2)" so each can be told apart and remembered. */
-fun distinctAudio(options: List<TrackOption>): List<TrackOption> {
-    val audio = options.filter { it.kind == TrackKind.AUDIO }
-    val labels = dev.megh.core.drive.AudioLabel.distinct(audio.map { it.label })
-    val renamed = audio.zip(labels).associate { (option, label) -> option to label }
-    return options.map { option -> renamed[option]?.let { option.copy(label = it) } ?: option }
+/** Keep the first label compatible with old saves and number duplicates within each track kind. */
+fun distinctTracks(options: List<TrackOption>): List<TrackOption> {
+    val seen = mutableMapOf<Pair<TrackKind, String>, Int>()
+    return options.map { option ->
+        val key = option.kind to option.label
+        val n = (seen[key] ?: 0) + 1
+        seen[key] = n
+        if (n == 1) option else option.copy(label = "${option.label} ($n)")
+    }
 }
 
 enum class VideoFit(val label: String, val explanation: String) {

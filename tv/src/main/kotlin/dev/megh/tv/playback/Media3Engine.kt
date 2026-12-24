@@ -33,7 +33,6 @@ import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.DefaultTrackNameProvider
 import androidx.media3.ui.PlayerView
-import androidx.media3.ui.SubtitleView
 import dev.megh.core.drive.DriveClient
 import dev.megh.core.media.BytePatch
 import dev.megh.core.media.MkvSeekFix
@@ -63,7 +62,7 @@ class Media3Engine(
      * Subtitles draw here, full-screen, not in PlayerView: its own subtitle
      * layer is confined to the video frame, so it could never reach the bars.
      */
-    private val subtitles = SubtitleView(context)
+    private val subtitles = StyledSubtitles(context)
     private val root = FrameLayout(context).apply {
         addView(playerView, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
         addView(subtitles, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -415,7 +414,7 @@ class Media3Engine(
         if (options.any { it.kind == TrackKind.SUBTITLE }) {
             options += TrackOption(TrackKind.SUBTITLE, TrackOption.OFF_ID, "Off", !textSelected)
         }
-        return distinctAudio(options)
+        return distinctTracks(options)
     }
 
     override fun select(track: TrackOption) {
@@ -434,15 +433,9 @@ class Media3Engine(
 
     override fun setSubtitleStyle(style: SubtitleStyle) {
         this.style = style
-        subtitles.applyMeghStyle(style, subtitles.context)
         showSubtitles()
     }
 
-    /**
-     * Below the picture when there's room, else low on the screen. Only plain
-     * cues move: those the file placed itself (signs, karaoke) and picture
-     * subtitles keep their position.
-     */
     private var controlsShown = false
 
     override fun setControlsShown(shown: Boolean) {
@@ -452,44 +445,19 @@ class Media3Engine(
     }
 
     private fun showSubtitles() {
-        // Above the title, bar and buttons while they show, like Netflix.
-        if (controlsShown) {
-            subtitles.setBottomPaddingFraction(ABOVE_CONTROLS)
-            subtitles.setCues(cues.map { if (it.bitmap == null && it.line != Cue.DIMEN_UNSET && it.lineType == Cue.LINE_TYPE_FRACTION && it.line > 1 - ABOVE_CONTROLS) it.buildUpon().setLine(Cue.DIMEN_UNSET, Cue.TYPE_UNSET).build() else it })
-            return
-        }
-        if (style.position == SubtitlePosition.ON_PICTURE) {
-            subtitles.setBottomPaddingFraction(SubtitleView.DEFAULT_BOTTOM_PADDING_FRACTION)
-            subtitles.setCues(cues)
-            return
-        }
         val size = player.videoSize
         val metrics = subtitles.resources.displayMetrics
-        val line = if (size.height == 0 || videoFit != VideoFit.FIT) {
-            null
-        } else {
-            SubtitlePlacement.lineBelowPicture(
-                videoAspect = size.width * size.pixelWidthHeightRatio / size.height,
-                screenAspect = metrics.widthPixels.toFloat() / metrics.heightPixels,
-                frameBar = activeRegion.barFraction,
-                textFraction = style.size.fraction,
-            )
-        }
-        if (line == null) {
-            subtitles.setBottomPaddingFraction(LOW_ON_SCREEN)
-            subtitles.setCues(cues)
-            return
-        }
-        subtitles.setBottomPaddingFraction(0f)
-        subtitles.setCues(
-            cues.map { cue ->
-                if (cue.bitmap == null && cue.line == Cue.DIMEN_UNSET) {
-                    cue.buildUpon().setLine(line, Cue.LINE_TYPE_FRACTION).setLineAnchor(Cue.ANCHOR_TYPE_START).build()
-                } else {
-                    cue
-                }
-            },
-        )
+        val screen = metrics.widthPixels.toFloat() / metrics.heightPixels
+        val fit = size.height > 0 && size.width > 0 && videoFit == VideoFit.FIT
+        val aspect = if (fit) size.width * size.pixelWidthHeightRatio / size.height else screen
+        val frame = (screen / aspect).coerceAtMost(1f)
+        val bars = if (fit) (1f - frame) / 2 + frame * activeRegion.barFraction else 0f
+        val below = style.position == SubtitlePosition.BELOW_PICTURE
+        val bottom = if (below) LOW_ON_SCREEN else maxOf(.08f, bars + .045f)
+        val line = if (below && fit && !controlsShown) {
+            SubtitlePlacement.lineBelowPicture(aspect, screen, activeRegion.barFraction, style.size.fraction)
+        } else null
+        subtitles.show(cues, style, if (controlsShown) maxOf(ABOVE_CONTROLS, bottom) else bottom, line)
     }
 
     /**
@@ -501,7 +469,7 @@ class Media3Engine(
         if (released) return
         main.postDelayed(::samplePicture, if (samples < EARLY_SAMPLES) SAMPLE_EVERY_MS else SAMPLE_LATER_MS)
         val surface = playerView.videoSurfaceView as? SurfaceView ?: return
-        if (!player.isPlaying || style.position != SubtitlePosition.BELOW_PICTURE || !surface.holder.surface.isValid) return
+        if (!player.isPlaying || !surface.holder.surface.isValid) return
         samples++
         try {
             PixelCopy.request(surface, sample, { result ->

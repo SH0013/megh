@@ -140,6 +140,28 @@ class CatalogTest {
     }
 
     @Test
+    fun nestedFeaturettesStayOutOfTheCatalogEvenWithCachedMatches() {
+        val clip = video("Caballo sin Nombre", parent = "inside")
+        val episode = video("Breaking Bad S03E02", parent = "season")
+        val film = video("Featurettes", parent = "movies")
+        val files = listOf(clip, episode, film)
+        val snapshot = LibrarySnapshot(files, mapOf("bonus" to "Featurettes", "inside" to "Inside Breaking Bad",
+            "season" to "Season 3", "movies" to "Movies"), null, mapOf("inside" to "bonus"))
+        val wrong = TitleInfo(TitleKind.MOVIE, 1, "Caballo sin Nombre")
+        val meta = Metadata(files = mapOf(clip.id to FileMatch(TitleKind.MOVIE, 1),
+            episode.id to FileMatch(TitleKind.TV, show.id, 3, 2)),
+            titles = mapOf(wrong.key to wrong, show.key to show))
+        val catalog = Catalog.build(snapshot, meta)
+        assertEquals(setOf(clip.id), catalog.bonusVideoIds)
+        assertNull(catalog.titleOf(clip))
+        assertEquals(show, catalog.infoOf(episode))
+        assertEquals(listOf(show), catalog.recentlyAdded.map { it.info })
+        assertEquals(listOf(film), catalog.personalVideos.flatMap { it.videos })
+        val manual = meta.withSelection(listOf(clip.id), wrong)
+        assertEquals(wrong, Catalog.build(snapshot, manual).infoOf(clip))
+    }
+
+    @Test
     fun hostedSeriesKeepsItsHostAndReadableEpisodeLabel() {
         val file = video("Unstoppable with NBK (2021) - s01e01")
         val guess = TitleParser.guess(file) as TitleGuess.Episode

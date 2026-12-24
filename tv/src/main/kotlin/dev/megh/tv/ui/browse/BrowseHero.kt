@@ -132,6 +132,7 @@ internal fun BrowseHero(
     storyLines: Int = 2,
     action: String = "Play",
     contextLine: String? = null,
+    compact: Boolean = false,
 ) {
     val fade = androidx.compose.animation.core.tween<Float>(MeghMotion.MS * 2, easing = MeghMotion.easing)
     val inset = if (fullBleed) RowStart else 28.dp
@@ -165,12 +166,12 @@ internal fun BrowseHero(
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             // One height for every title, so the buttons below never jump when the hero moves on.
-            val textHeight = if (fullBleed) heroTextHeight(storyLines) else HeroTextHeight
+            val textHeight = if (compact) 98.dp else if (fullBleed) heroTextHeight(storyLines) else HeroTextHeight
             androidx.compose.animation.Crossfade(title, Modifier.fillMaxWidth().height(textHeight), animationSpec = fade, label = "hero text") { shown ->
                 val info = shown.info
                 Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(8.dp, Alignment.Bottom)) {
                     // Without title art, the name on one line: two lines of headline pushed the story down.
-                    TitleArt(info.displayTitle, TmdbImages.logo(info.logoPath), images, Modifier.fillMaxWidth(.38f), height = if (fullBleed) 60.dp else 72.dp,
+                    TitleArt(info.displayTitle, TmdbImages.logo(info.logoPath), images, Modifier.fillMaxWidth(.38f), height = if (compact) 40.dp else if (fullBleed) 60.dp else 72.dp,
                         maxLines = 1, style = MaterialTheme.typography.headlineMedium)
                     val meta = listOfNotNull(
                         contextLine?.takeIf { shown == title },
@@ -182,7 +183,7 @@ internal fun BrowseHero(
                     )
                     if (info.overview.isNotBlank()) Text(
                         info.overview, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = .9f),
-                        maxLines = if (fullBleed) storyLines else 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth(if (fullBleed) .45f else .5f),
+                        maxLines = if (fullBleed) storyLines else 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth(if (compact) .6f else if (fullBleed) .45f else .5f),
                     )
                 }
             }

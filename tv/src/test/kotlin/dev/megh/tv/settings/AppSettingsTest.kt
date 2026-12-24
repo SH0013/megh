@@ -22,8 +22,14 @@ class AppSettingsTest {
     @Test
     fun `neither background is see-through`() {
         val outline = SubtitleStyle(background = SubtitleBackground.NONE).mpvOptions()
-        assertEquals("#00000000", outline["sub-back-color"])
-        assertEquals("3", outline["sub-border-size"])
+        assertEquals("outline-and-shadow", outline["sub-border-style"])
+        assertEquals("strip", outline["sub-ass-override"])
+        assertEquals("2", outline["sub-shadow-offset"])
+        val native = SubtitleStyle(overrideStyle = false, shadow = SubtitleShadow.NONE, weight = SubtitleWeight.REGULAR).mpvOptions()
+        assertEquals("no", native["sub-ass-override"])
+        assertEquals("no", native["sub-bold"])
+        assertEquals("#00000000", native["sub-back-color"])
+        assertEquals("1.5", outline["sub-border-size"])
 
         val solid = SubtitleStyle(background = SubtitleBackground.BLACK).mpvOptions()
         assertEquals("#FF000000", solid["sub-back-color"])
@@ -32,8 +38,8 @@ class AppSettingsTest {
 
     @Test
     fun `below the picture is the default, and mpv follows the choice`() {
-        assertEquals("yes", SubtitleStyle().mpvOptions()["sub-use-margins"])
-        assertEquals("no", SubtitleStyle(position = SubtitlePosition.ON_PICTURE).mpvOptions()["sub-use-margins"])
+        assertEquals("yes", SubtitleStyle(position = SubtitlePosition.BELOW_PICTURE).mpvOptions()["sub-use-margins"])
+        assertEquals("no", SubtitleStyle().mpvOptions()["sub-use-margins"])
     }
 
     @Test

@@ -41,6 +41,43 @@ class UsabilityTest {
     private val catalog = Catalog()
     private var opened = ""
 
+    @Test fun secondSubtitleFollowsOnlyTheSelectedSeason() {
+        val store = dev.megh.tv.library.ShowTracks(compose.activity)
+        store.save("tv:1", null, "English (2)", season = 1)
+        val restored = dev.megh.tv.library.ShowTracks(compose.activity)
+        assertEquals("English (2)", restored.seasonSubtitle("tv:1", 1))
+        assertNull(restored.seasonSubtitle("tv:1", 2))
+        assertNull(restored.seasonSubtitle("tv:2", 1))
+    }
+
+    @Test fun subtitleSettingsPersistAndResetOnFireTv() {
+        compose.setContent { MeghTheme { SubtitleSettingsScreen {} } }
+        fun saved() = AppSettings(compose.activity).subtitleStyle
+        val initial = saved()
+        assertTrue(initial.overrideStyle)
+        assertEquals("Transparent", initial.background.label)
+        fun press(key: Key) = compose.onNode(isFocused()).performKeyInput { pressKey(key) }
+        repeat(2) { press(Key.DirectionDown) }
+        for (label in listOf("Weight", "Colour", "Outline", "Shadow", "Background")) {
+            compose.onNodeWithText(label).assertIsFocused()
+            press(Key.DirectionCenter)
+            press(Key.DirectionDown)
+        }
+        compose.waitForIdle()
+        assertNotEquals(initial.weight, saved().weight)
+        assertNotEquals(initial.outline, saved().outline)
+        assertNotEquals(initial.shadow, saved().shadow)
+        assertNotEquals(initial.background, saved().background)
+        repeat(7) { press(Key.DirectionUp) }
+        press(Key.DirectionCenter)
+        compose.onNodeWithText("Outline").assertDoesNotExist()
+        assertFalse(saved().overrideStyle)
+        press(Key.DirectionDown)
+        press(Key.DirectionCenter)
+        compose.waitForIdle()
+        assertEquals(initial, saved())
+    }
+
     @Test fun versionsFocusSavedCopyAndKeepFullAccount() {
         val copies = (1..9).map {
             DriveFile("$it", "Film.4K.HEVC.HDR.Telugu.mkv", "video/x-matroska",

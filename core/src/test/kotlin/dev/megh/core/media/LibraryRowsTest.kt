@@ -9,6 +9,24 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class LibraryRowsTest {
+    @Test fun homeRecommendsUnwatchedMatchesWithoutRepeatingCards() {
+        val catalog = Catalog(movies = films.map { it.movie })
+        val rows = LibraryRows.home(catalog, films, watched(9, finished = false))
+        assertEquals(listOf("continue", "recent", "picks"), rows.take(3).map { it.key })
+        val keys = rows.flatMap { it.titles }.map { it.info.key }
+        assertEquals(keys.distinct(), keys)
+        assertFalse(rows[2].canExpand)
+        assertTrue(rows[2].titles.all { "Chiranjeevi" in it.info.cast || "Drama" in it.info.genres })
+        assertFalse(LibraryRows.home(catalog, films, emptyMap()).any { it.key == "picks" })
+    }
+
+    @Test fun homeOffersDecadesInsteadOfRatings() {
+        val library = (1..30).map { film(it, 2000 + it % 20, 7.0, "Drama") }
+        val rows = LibraryRows.home(Catalog(movies = library.map { it.movie }), library, emptyMap())
+        assertEquals(listOf("recent", "decade:D2000", "decade:D2010"), rows.take(3).map { it.key })
+        assertFalse(rows.any { it.key == "top" })
+    }
+
     private fun film(id: Int, year: Int, rating: Double, genre: String, vararg cast: String) =
         Title.Film(
             Movie(

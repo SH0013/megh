@@ -24,9 +24,15 @@ object SubtitleChoice {
      * The track "Subtitles: On" switches to: the one chosen last time
      * ([remembered] label), else English, else the first there is.
      */
+    fun fallback(tracks: List<TrackOption>, saved: String): TrackOption? {
+        val base = saved.replace(Regex(""" \(\d+\)$"""), "")
+        return tracks.firstOrNull { it.kind == TrackKind.SUBTITLE && it.label == base }
+    }
+
     fun toTurnOn(tracks: List<TrackOption>, remembered: String?): TrackOption? {
         val subtitles = tracks.filter { it.kind == TrackKind.SUBTITLE && it.id != TrackOption.OFF_ID }
         return subtitles.firstOrNull { it.label == remembered }
+            ?: remembered?.let { fallback(subtitles, it) }
             ?: english(subtitles)
             ?: subtitles.firstOrNull()
     }

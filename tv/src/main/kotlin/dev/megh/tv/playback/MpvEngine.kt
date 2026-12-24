@@ -182,7 +182,7 @@ class MpvEngine(
         if (options.any { it.kind == TrackKind.SUBTITLE }) {
             options += TrackOption(TrackKind.SUBTITLE, TrackOption.OFF_ID, "Off", !subSelected)
         }
-        return distinctAudio(options)
+        return distinctTracks(options)
     }
 
     override fun select(track: TrackOption) {

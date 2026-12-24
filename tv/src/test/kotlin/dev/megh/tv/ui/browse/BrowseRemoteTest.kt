@@ -61,6 +61,8 @@ class BrowseRemoteTest {
             }
         }
         compose.onNodeWithText("Resume").assertIsFocused()
+        compose.onNodeWithText("Continue watching").assertIsDisplayed()
+        compose.onNodeWithText("Recently added").assertIsNotDisplayed()
         compose.onNodeWithText("Home").assertIsSelected().assertIsNotFocused()
         press(Key.DirectionUp)
         compose.onNodeWithText("Home").assertIsSelected().assertIsFocused()
@@ -80,9 +82,12 @@ class BrowseRemoteTest {
         press(Key.DirectionRight)
         compose.mainClock.advanceTimeBy(650)
         press(Key.DirectionCenter)
+        compose.onNodeWithText("Recently added").assertIsDisplayed()
         assertEquals(titles[22], opened)
         assertEquals(titles[2], played)
         press(Key.DirectionUp)
+        compose.mainClock.advanceTimeBy(650)
+        compose.onNodeWithText("Recently added").assertIsNotDisplayed()
         press(Key.DirectionUp)
         compose.onNodeWithText("Resume").assertIsFocused()
     }

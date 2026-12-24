@@ -23,9 +23,16 @@ enum class SubtitleColor(val label: String, val argb: Long) {
     GREEN("Green", 0xFF6CFF6C),
 }
 
-/** Never see-through: either an outline on the picture, or a solid box behind the text. */
+enum class SubtitleWeight(val label: String) { REGULAR("Regular"), BOLD("Bold") }
+enum class SubtitleOutline(val label: String, val width: Float) {
+    NONE("Off", 0f), THIN("Thin", 1.5f), MEDIUM("Medium", 3f), THICK("Thick", 4f)
+}
+enum class SubtitleShadow(val label: String, val offset: Int) {
+    NONE("Off", 0), SOFT("Soft", 2), STRONG("Strong", 4)
+}
+
 enum class SubtitleBackground(val label: String) {
-    NONE("None, with outline"),
+    NONE("Transparent"),
     BLACK("Solid black"),
 }
 
@@ -39,22 +46,24 @@ data class SubtitleStyle(
     val size: SubtitleSize = SubtitleSize.MEDIUM,
     val color: SubtitleColor = SubtitleColor.WHITE,
     val background: SubtitleBackground = SubtitleBackground.NONE,
-    val position: SubtitlePosition = SubtitlePosition.BELOW_PICTURE,
+    val position: SubtitlePosition = SubtitlePosition.ON_PICTURE,
+    val weight: SubtitleWeight = SubtitleWeight.BOLD,
+    val outline: SubtitleOutline = SubtitleOutline.THIN,
+    val shadow: SubtitleShadow = SubtitleShadow.SOFT,
+    val overrideStyle: Boolean = true,
 ) {
-    /**
-     * The same look for mpv. Applies to plain-text subtitles; styled ASS keeps
-     * its author's design, which is why those files are on mpv at all.
-     */
     fun mpvOptions(): Map<String, String> {
         val solid = background == SubtitleBackground.BLACK
         return mapOf(
+            "sub-ass-override" to if (overrideStyle) "strip" else "no",
+            "sub-bold" to if (weight == SubtitleWeight.BOLD) "yes" else "no",
             "sub-font-size" to size.mpvFontSize.toString(),
             "sub-color" to "#%08X".format(color.argb),
             "sub-border-style" to if (solid) "background-box" else "outline-and-shadow",
-            "sub-back-color" to if (solid) "#FF000000" else "#00000000",
+            "sub-back-color" to if (solid) "#FF000000" else if (shadow == SubtitleShadow.NONE) "#00000000" else "#AA000000",
             "sub-border-color" to "#FF000000",
-            "sub-border-size" to if (solid) "0" else "3",
-            "sub-shadow-offset" to "0",
+            "sub-border-size" to if (solid) "0" else outline.width.toString(),
+            "sub-shadow-offset" to if (solid) "0" else shadow.offset.toString(),
             // mpv's own placement into real bars (bars baked into the frame are not detected).
             "sub-use-margins" to if (position == SubtitlePosition.BELOW_PICTURE) "yes" else "no",
         )
@@ -94,13 +103,21 @@ class AppSettings(context: Context) {
             parseEnum(prefs.getString(KEY_SUB_SIZE, null), SubtitleSize.MEDIUM),
             parseEnum(prefs.getString(KEY_SUB_COLOR, null), SubtitleColor.WHITE),
             parseEnum(prefs.getString(KEY_SUB_BACKGROUND, null), SubtitleBackground.NONE),
-            parseEnum(prefs.getString(KEY_SUB_POSITION, null), SubtitlePosition.BELOW_PICTURE),
+            parseEnum(prefs.getString(KEY_SUB_POSITION, null), SubtitlePosition.ON_PICTURE),
+            parseEnum(prefs.getString(KEY_SUB_WEIGHT, null), SubtitleWeight.BOLD),
+            parseEnum(prefs.getString(KEY_SUB_OUTLINE, null), SubtitleOutline.THIN),
+            parseEnum(prefs.getString(KEY_SUB_SHADOW, null), SubtitleShadow.SOFT),
+            prefs.getBoolean(KEY_SUB_OVERRIDE, true),
         )
         set(value) = prefs.edit()
             .putString(KEY_SUB_SIZE, value.size.name)
             .putString(KEY_SUB_COLOR, value.color.name)
             .putString(KEY_SUB_BACKGROUND, value.background.name)
             .putString(KEY_SUB_POSITION, value.position.name)
+            .putString(KEY_SUB_WEIGHT, value.weight.name)
+            .putString(KEY_SUB_OUTLINE, value.outline.name)
+            .putString(KEY_SUB_SHADOW, value.shadow.name)
+            .putBoolean(KEY_SUB_OVERRIDE, value.overrideStyle)
             .apply()
 
     /**
@@ -174,6 +191,10 @@ class AppSettings(context: Context) {
         private const val KEY_AUDIO_LANGUAGE = "audio_language"
         private const val KEY_MATCH_FRAME_RATE = "match_frame_rate_v2"
         private const val KEY_ENGLISH_SUBTITLES = "english_subtitles"
+        private const val KEY_SUB_WEIGHT = "subtitle_weight"
+        private const val KEY_SUB_OUTLINE = "subtitle_outline"
+        private const val KEY_SUB_SHADOW = "subtitle_shadow"
+        private const val KEY_SUB_OVERRIDE = "subtitle_override"
         private const val KEY_SUB_SIZE = "subtitle_size"
         private const val KEY_SUB_COLOR = "subtitle_color"
         private const val KEY_SUB_BACKGROUND = "subtitle_background"

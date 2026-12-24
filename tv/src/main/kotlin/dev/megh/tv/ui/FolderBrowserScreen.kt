@@ -147,12 +147,15 @@ private fun FolderCard(folder: FolderNode, tree: FolderTree, catalog: Catalog, i
     val inside = remember(folder.id, tree) { tree.filesBelow(folder.id) }
     val backdrop = remember(inside, catalog) { inside.firstNotNullOfOrNull { catalog.infoOf(it)?.backdropPath }?.let(TmdbImages::backdrop) }
     // A video's frame over a photo: photos are often screenshots of private things.
-    val cover = remember(inside) {
-        inside.firstOrNull { it.isVideo && it.thumbnailLink != null } ?: inside.firstOrNull { it.thumbnailLink != null }
+    val bonusOnly = inside.isNotEmpty() && inside.all { it.id in catalog.bonusVideoIds }
+    val cover = remember(inside, bonusOnly) {
+        if (bonusOnly) null else inside.firstOrNull { it.isVideo && it.thumbnailLink != null }
+            ?: inside.firstOrNull { it.thumbnailLink != null }
     }
     Tile(VideoCardWidth, VideoCardWidth * 9f / 16f, onClick, modifier, title = folder.name, subtitle = "${folder.count} ${if (folder.count == 1) "item" else "items"}") {
         Box(Modifier.fillMaxSize().background(MeghColors.Surface)) {
             if (backdrop != null) RemoteImage(backdrop, images, folder.name, Modifier.fillMaxSize())
+            else if (bonusOnly) Icon(R.drawable.ic_movie, size = 32.dp, modifier = Modifier.align(Alignment.Center), tint = MeghColors.TextMuted)
             else if (cover != null) Thumbnail(cover, images, Modifier.fillMaxSize())
             Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.3f to Color.Transparent, 1f to MeghColors.Scrim)))
             Icon(R.drawable.ic_folder, size = 22.dp, modifier = Modifier.align(Alignment.BottomStart).padding(8.dp), tint = Color.White)
@@ -166,6 +169,20 @@ private fun FileCard(file: DriveFile, catalog: Catalog, images: ImageLoader?, pr
     val title = remember(catalog, file.id) { catalog.titleOf(file) }
     val info = title?.info
     val caption = info?.displayTitle ?: MediaLabels.title(file)
+    if (title == null && file.id in catalog.bonusVideoIds) {
+        WithCardMenu(CardTarget(caption, listOf(file))) {
+            Tile(VideoCardWidth, VideoCardWidth * 9f / 16f, onClick, subtitle = fileKind(file)) {
+                Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(MeghColors.SurfaceHigh, MeghColors.Surface)))) {
+                    Icon(R.drawable.ic_play, size = 16.dp, modifier = Modifier.padding(14.dp), tint = MeghColors.TextSecondary)
+                    Text(caption, modifier = Modifier.align(Alignment.BottomStart).padding(14.dp),
+                        style = MaterialTheme.typography.titleSmall, color = MeghColors.Text,
+                        maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    if (progress != null) ProgressBar(progress, Modifier.align(Alignment.BottomStart))
+                }
+            }
+        }
+        return
+    }
     WithCardMenu(CardTarget(caption, listOf(file), title)) { Tile(VideoCardWidth, VideoCardWidth * 9f / 16f, onClick, title = caption, subtitle = if (info != null) file.name else fileKind(file)) {
         Box(Modifier.fillMaxSize()) {
             val backdrop = TmdbImages.backdrop(info?.backdropPath)

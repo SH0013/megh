@@ -1,7 +1,7 @@
 package dev.megh.core.media
 
 /** One row on the Movies or TV Shows page; [seeAll] opens the full, filtered grid. */
-data class BrowseRow(val key: String, val title: String, val titles: List<Title>, val seeAll: LibraryFilter)
+data class BrowseRow(val key: String, val title: String, val titles: List<Title>, val seeAll: LibraryFilter, val canExpand: Boolean = true)
 
 /**
  * The rows the Movies and TV Shows pages open with, Netflix-style: what's in
@@ -15,6 +15,46 @@ object LibraryRows {
 
     /** And a genre or decade this many. */
     const val MIN_FOR_ROW = 4
+
+    /** Home keeps a short selection. Full filters remain on Movies and TV Shows. */
+    fun home(catalog: Catalog, titles: List<Title>, watch: Map<String, WatchEntry>): List<BrowseRow> {
+        val rows = build(titles, watch, perRow = 40)
+        val result = mutableListOf<BrowseRow>()
+        val seen = mutableSetOf<String>()
+        fun include(row: BrowseRow) {
+            result.add(row)
+            row.titles.mapTo(seen) { it.info.key }
+        }
+        rows.find { it.key == "continue" }?.let { include(it.copy(titles = it.titles.take(20))) }
+        val recent = rows.find { it.key == "recent" }
+        val fresh = recent?.titles.orEmpty().filterNot { it.info.key in seen }
+        val seeds = watch.entries.asSequence().filter { it.value.resumable || it.value.finished }
+            .sortedByDescending { it.value.updatedAt }.mapNotNull { catalog.titleOf(it.key) }
+            .distinctBy { it.info.key }.take(3).toList()
+        val picks = seeds.flatMap { catalog.similarTo(it, 40) }
+            .distinctBy { it.info.key }.filter { LibraryQuery.state(it, watch) == WatchFilter.UNWATCHED }
+        // Reserve space for discovery even in small libraries, keeping the newest titles first.
+        val latest = fresh.take(if (picks.isEmpty()) 10 else minOf(10, maxOf(1, fresh.size / 2)))
+        if (recent != null && latest.isNotEmpty()) include(recent.copy(titles = latest))
+        val recommendations = picks.filterNot { it.info.key in seen }.take(10)
+        if (recommendations.isNotEmpty()) {
+            include(BrowseRow("picks", "Picked for you", recommendations, LibraryFilter(), canExpand = false))
+        }
+        val groups = mutableSetOf<String>()
+        val decades = listOf(Decade.D2000, Decade.D2010, Decade.D1990, Decade.D2020, Decade.EARLIER)
+        val collections = rows.filter { it.key.startsWith("decade:") }.sortedBy { decades.indexOf(it.seeAll.decade) } +
+            rows.filter { it.key.startsWith("genre:") || it.key.startsWith("actor:") }
+        for (row in collections) {
+            val group = if (row.key.startsWith("decade:")) row.key else row.key.substringBefore(':')
+            if (group in groups) continue
+            val unique = row.titles.filterNot { it.info.key in seen }.take(8)
+            if (unique.size < MIN_FOR_ROW) continue
+            include(row.copy(titles = unique, title = if (group == "actor") "Starring ${row.title}" else row.title))
+            groups.add(group)
+            if (groups.size == 4) break
+        }
+        return result
+    }
 
     fun build(titles: List<Title>, watch: Map<String, WatchEntry>, perRow: Int = 20, maxActors: Int = 8, maxGenres: Int = 6): List<BrowseRow> {
         if (titles.isEmpty()) return emptyList()

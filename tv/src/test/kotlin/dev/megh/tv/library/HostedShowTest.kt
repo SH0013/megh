@@ -16,6 +16,22 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class HostedShowTest {
+    @Test fun featurettesNeverTriggerSearchOrMetadataRequests() = runBlocking {
+        val file = DriveFile("clip", "Ozymandias.mkv", "video/x-matroska", parents = listOf("nested"))
+        val library = LibrarySnapshot(listOf(file), mapOf("bonus" to "Featurettes"), null,
+            mapOf("nested" to "bonus"))
+        val http = OkHttpClient.Builder().addInterceptor { error("Unexpected lookup for bonus video") }.build()
+        val empty = Metadata()
+        val matcher = TitleMatcher(TmdbClient(http, "test"))
+        assertEquals(empty, matcher.matchNew(library, empty) {})
+        val wrong = TitleInfo(TitleKind.MOVIE, 1, "Ozymandias")
+        val cached = Metadata(files = mapOf("clip" to FileMatch(TitleKind.MOVIE, 1)), titles = mapOf(wrong.key to wrong))
+        val cleaned = matcher.refreshStale(matcher.matchNew(library, cached) {}) {}
+        assertEquals(empty.files, cleaned.files)
+        val manual = cached.withSelection(listOf("clip"), wrong)
+        assertEquals(manual, matcher.matchNew(library, manual) {})
+    }
+
     @Test fun correctsCachedShowButKeepsManualChoice() = runBlocking {
         val file = DriveFile("a", "Unstoppable with NBK (2021) - s01e01.mkv", "video/x-matroska")
         val snapshot = LibrarySnapshot(listOf(file, file.copy(id = "b")), emptyMap(), null)

@@ -1,6 +1,7 @@
 package dev.megh.tv.library
 
 import dev.megh.core.drive.LibrarySnapshot
+import dev.megh.core.media.bonusVideoIds
 import dev.megh.core.media.FileMatch
 import dev.megh.core.media.Metadata
 import dev.megh.core.media.TitleGuess
@@ -38,8 +39,9 @@ class TitleMatcher(private val tmdb: TmdbClient) {
         start: Metadata,
         onProgress: suspend (Metadata) -> Unit,
     ): Metadata = withContext(Dispatchers.IO) {
+        val bonus = snapshot.bonusVideoIds()
         val pending = snapshot.files.filter { file ->
-            if (!file.isVideo) return@filter false
+            if (!file.isVideo || file.id in bonus) return@filter false
             if (file.id !in start.files) return@filter true
             // Recheck older automatic matches that dropped a named host. Never replace user choices.
             val previous = start.files[file.id] ?: return@filter false
@@ -48,10 +50,12 @@ class TitleMatcher(private val tmdb: TmdbClient) {
             val title = start.titles[previous.titleKey] ?: return@filter false
             TitleParser.hostMissing(guess.title, title.displayTitle)
         }
-        if (pending.isEmpty()) return@withContext start
+        // Drop only obsolete automatic assignments, retaining explicit picks and unmatched decisions.
+        val obsolete = bonus.filter { start.files[it]?.manual == false }
+        var meta = if (obsolete.isEmpty()) start else start.copy(files = start.files - obsolete.toSet())
+        if (pending.isEmpty()) return@withContext meta
 
         val lock = Mutex()
-        var meta = start
         val guesses = pending.groupBy { TitleParser.guess(it, snapshot.folderNames) }
 
         // Nobody's film: personal videos straight away.
@@ -87,7 +91,10 @@ class TitleMatcher(private val tmdb: TmdbClient) {
      * original language, for the Language filter). Once per title.
      */
     suspend fun refreshStale(start: Metadata, onProgress: suspend (Metadata) -> Unit): Metadata = withContext(Dispatchers.IO) {
-        val stale = start.titles.values.filter { it.stale }
+        val candidates = start.titles.values.filter { it.stale }
+        if (candidates.isEmpty()) return@withContext start
+        val referenced = start.files.values.mapNotNullTo(hashSetOf()) { it?.titleKey }
+        val stale = candidates.filter { it.key in referenced }
         if (stale.isEmpty()) return@withContext start
         val lock = Mutex()
         var meta = start
