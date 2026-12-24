@@ -61,6 +61,16 @@ class BrowseRemoteTest {
             }
         }
         compose.onNodeWithText("Resume").assertIsFocused()
+        compose.onNodeWithText("Home").assertIsSelected().assertIsNotFocused()
+        press(Key.DirectionUp)
+        compose.onNodeWithText("Home").assertIsSelected().assertIsFocused()
+        compose.onNodeWithText("Resume").assertIsNotFocused()
+        press(Key.DirectionRight)
+        compose.onNodeWithText("Movies").assertIsFocused()
+        compose.onNodeWithText("Home").assertIsSelected().assertIsNotFocused()
+        press(Key.DirectionLeft)
+        press(Key.DirectionDown)
+        compose.onNodeWithText("Resume").assertIsFocused()
         press(Key.DirectionCenter)
         assertEquals(titles[2], played)
         press(Key.DirectionDown)

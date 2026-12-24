@@ -543,7 +543,7 @@ enum class ButtonSize(val height: Dp, val padding: Dp) { Large(44.dp, 22.dp), Me
 
 /**
  * Megh's one button, as on Netflix and Apple TV: a pill, translucent grey at
- * rest (near-white for [ButtonVariant.Primary]), white with black text in
+ * rest, white with black text in
  * focus and a small lift. Every button in the app is this one, so none is
  * ever square on one screen and round on the next.
  */
@@ -572,7 +572,7 @@ fun MeghButton(
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f),
         colors = ClickableSurfaceDefaults.colors(
             containerColor = if (primary) MeghColors.ButtonPrimary else MeghColors.Button,
-            contentColor = if (primary) Color.Black else MeghColors.Text,
+            contentColor = if (primary) Color.White else MeghColors.Text,
             focusedContainerColor = Color.White,
             focusedContentColor = Color.Black,
         ),

@@ -52,7 +52,7 @@ android {
         minSdk = 25
         targetSdk = 34
         // Raise on every build given to others: Fire TV only re-reads the icon when it changes.
-        versionCode = providers.gradleProperty("meghVersionCode").orNull?.toInt() ?: 18
+        versionCode = providers.gradleProperty("meghVersionCode").orNull?.toInt() ?: 19
         manifestPlaceholders["meghLabel"] = if (browseTestApp) "Megh Preview" else "@string/app_name"
         if (browseTestApp) {
             applicationIdSuffix = ".browsetest"

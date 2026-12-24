@@ -35,8 +35,8 @@ object MeghColors {
 
     /** Resting button fill: a translucent grey that reads on pictures too. */
     val Button = Color(0x40FFFFFF)
-    /** The primary button (Play) at rest: almost white. */
-    val ButtonPrimary = Color(0xE6FFFFFF)
+    /** Keep idle actions dark so white always indicates remote focus. */
+    val ButtonPrimary = Color(0xE63D3D3D)
     /** Thin outlines: format chips, dividers. */
     val Hairline = Color(0x4DFFFFFF)
     /** Progress and seek bars: the unplayed track, and the played part. */

@@ -34,7 +34,7 @@ internal suspend fun FocusRequester.focusWhenPlaced() {
 
 /**
  * Netflix's TV bar: profile at the left, Search as an icon, then the
- * destinations, the current one a white pill. No wordmark: the pictures are the brand.
+ * destinations. Underline the current page and fill only the focused tab.
  * [account] is the signed-in email or "All accounts": only its initial shows.
  */
 @Composable
@@ -47,11 +47,10 @@ internal fun TopNavBar(
     accountCurrent: Boolean = false,
     onSelect: (String) -> Unit,
 ) {
-    var barFocused by remember { mutableStateOf(false) }
     Box(
         Modifier.fillMaxWidth().height(64.dp)
             .background(Brush.verticalGradient(listOf(MeghColors.Band, Color.Transparent)))
-            .onFocusChanged { barFocused = it.hasFocus; onFocus(it.hasFocus) }
+            .onFocusChanged { onFocus(it.hasFocus) }
             // Up into the bar lands on the current tab, not whichever item is nearest (the avatar).
             .focusProperties { onEnter = { selected.requestFocus() } }
             .focusGroup(),
@@ -63,7 +62,6 @@ internal fun TopNavBar(
             account, onAccount,
             Modifier.align(Alignment.CenterStart).padding(start = RowStart).onFocusChanged { avatarFocused = it.isFocused }
                 .then(if (accountCurrent) Modifier.focusRequester(selected) else Modifier),
-            current = accountCurrent && !barFocused,
         )
         Row(
             Modifier.align(Alignment.Center),
@@ -74,7 +72,6 @@ internal fun TopNavBar(
                 NavItem(
                     label = label,
                     current = label == current,
-                    barFocused = barFocused,
                     onClick = { onSelect(label) },
                     modifier = if (current == label) Modifier.focusRequester(selected) else Modifier,
                 )
@@ -88,9 +85,8 @@ internal fun TopNavBar(
  * Pressed, it opens accounts and settings; a white ring in focus.
  */
 @Composable
-private fun Avatar(account: String, onClick: (() -> Unit)?, modifier: Modifier, current: Boolean = false) {
+private fun Avatar(account: String, onClick: (() -> Unit)?, modifier: Modifier) {
     if (onClick == null) return Box(modifier.size(32.dp).clip(CircleShape).background(MeghColors.Disc), Alignment.Center) { AvatarFace(account) }
-    // Current (in Settings), the same white ring as in focus: it is where you are.
     val ring = androidx.tv.material3.Border(androidx.compose.foundation.BorderStroke(2.dp, Color.White), inset = 3.dp, shape = CircleShape)
     Surface(
         onClick = onClick,
@@ -102,7 +98,6 @@ private fun Avatar(account: String, onClick: (() -> Unit)?, modifier: Modifier, 
             contentColor = Color.White, focusedContentColor = Color.White,
         ),
         border = ClickableSurfaceDefaults.border(
-            border = if (current) ring else androidx.tv.material3.Border.None,
             focusedBorder = ring,
         ),
     ) { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { AvatarFace(account) } }
@@ -129,29 +124,28 @@ private fun AvatarFace(account: String) {
 }
 
 @Composable
-private fun NavItem(label: String, current: Boolean, barFocused: Boolean, onClick: () -> Unit, modifier: Modifier) {
-    // The current tab is the white pill until focus comes into the bar; then the focused one is.
-    val resting = when {
-        current && !barFocused -> Color.White
-        current -> MeghColors.Button
-        else -> Color.Transparent
-    }
+private fun NavItem(label: String, current: Boolean, onClick: () -> Unit, modifier: Modifier) {
+    var focused by remember { mutableStateOf(false) }
     Surface(
         onClick = onClick,
-        modifier = modifier.semantics {
+        modifier = modifier.onFocusChanged { focused = it.isFocused }.semantics {
             if (label == "Search") contentDescription = label
             selected = current
         },
         shape = ClickableSurfaceDefaults.shape(CircleShape),
         scale = ClickableSurfaceDefaults.scale(focusedScale = 1f),
         colors = ClickableSurfaceDefaults.colors(
-            containerColor = resting,
-            contentColor = if (current && !barFocused) Color.Black else Color.White,
+            containerColor = Color.Transparent,
+            contentColor = Color.White,
             focusedContainerColor = Color.White,
             focusedContentColor = Color.Black,
         ),
     ) {
         Box(Modifier.height(36.dp).padding(horizontal = 16.dp), contentAlignment = Alignment.Center) {
+            if (current && !focused) {
+                Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 2.dp)
+                    .size(22.dp, 2.dp).background(Color.White, CircleShape))
+            }
             if (label == "Search") {
                 Icon(R.drawable.ic_search, size = 20.dp, tint = LocalContentColor.current)
             } else {
