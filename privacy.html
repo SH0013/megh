@@ -23,7 +23,7 @@
   <p>Megh can't change, upload or delete any of your own files. The only thing it writes is its watch-history file in its hidden folder.</p>
 
   <h2>How signing in works</h2>
-  <p>You sign in with Google on Megh's sign-in page, on your phone or computer. Google gives that page a one-time code, which the page encrypts so that only your TV can read it, and leaves on a public message relay (<a href="https://ntfy.sh">ntfy.sh</a>) for your TV to collect. The relay never sees the code itself, your sign-in, your files or anything else about you. Your TV then completes the sign-in directly with Google.</p>
+  <p>You sign in with Google on your phone or computer. Megh encrypts the one-time sign-in code for the TV. With direct sign-in, your browser keeps the TV address and pairing details in the current tab during consent. When you choose Send to TV, the browser sends the encrypted code over your local network to the TV. The TV listens for up to ten minutes. Older versions use a public message relay (<a href="https://ntfy.sh">ntfy.sh</a>) to deliver the encrypted code. In both cases the TV completes sign-in directly with Google.</p>
 
   <h2>Where your data goes</h2>
   <ul>
