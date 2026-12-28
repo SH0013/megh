@@ -3,16 +3,19 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#000000">
 <title>Sign in · Megh</title>
 <link rel="stylesheet" href="style.css">
 <style>
+  :root { --night: #000; --text: #fff; --muted: #c4c4cc; color-scheme: dark; }
   label { display: block; margin: 24px 0 8px; color: var(--muted); }
   input {
     font: 600 1.6rem/1.2 ui-monospace, "SF Mono", Consolas, monospace; letter-spacing: 0.12em;
     width: 100%; max-width: 320px; padding: 12px 16px; text-transform: uppercase;
-    color: var(--text); background: rgba(154, 134, 255, 0.08);
-    border: 1px solid rgba(154, 134, 255, 0.4); border-radius: 12px;
+    color: var(--text); background: #141414;
+    border: 1px solid #707078; border-radius: 12px;
   }
+  :focus-visible { outline: 3px solid var(--lilac); outline-offset: 4px; }
   button {
     font: inherit; font-weight: 600; color: #fff; background: var(--indigo);
     border: 0; border-radius: 999px; padding: 14px 28px; margin-top: 20px; cursor: pointer;
