@@ -29,13 +29,13 @@
 
   <form id="start">
     <label for="code">Code shown on your TV</label>
-    <input id="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX" maxlength="9">
+    <input id="code" aria-describedby="status" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX" maxlength="9">
     <br>
     <button id="go" type="submit">Sign in with Google</button>
     <p class="muted">Google may say it hasn't verified Megh yet. Choose <strong>Continue</strong>, then allow access to your Google Drive.</p>
   </form>
 
-  <p id="status" class="muted"></p>
+  <p id="status" role="status" aria-live="polite" aria-atomic="true" class="muted"></p>
 </main>
 
 <script type="module">
@@ -52,6 +52,8 @@
   const $ = (id) => document.getElementById(id);
 
   function show(text, kind) {
+    $("code").setAttribute("aria-invalid", String(kind === "error" && normalizeCode($("code").value).length !== 8));
+    if (kind === "error") $("code").focus();
     $("status").textContent = text;
     $("status").className = kind || "muted";
   }
@@ -60,12 +62,45 @@
     return code.length > 4 ? code.slice(0, 4) + "-" + code.slice(4) : code;
   }
 
-  // Step 1: the code (typed, or from the TV's QR code) sends you to Google.
-  $("code").addEventListener("input", (e) => { e.target.value = format(normalizeCode(e.target.value)); });
-  $("start").addEventListener("submit", (e) => {
+  async function pairingKey(code) {
+    const res = await fetch(`${RELAY}/${await topic("key", code)}/json?poll=1&since=all`, { cache: "no-store" });
+    if (!res.ok) throw new Error("relay " + res.status);
+    const lines = (await res.text()).trim().split("\n").filter(Boolean);
+    const last = lines.map((line) => JSON.parse(line)).filter((m) => m.event === "message").pop();
+    if (!last) throw new Error("no TV");
+    // Match SignInActivity's ten-minute window, allowing for a misconfigured phone clock.
+    const now = Date.parse(res.headers.get("Date")) || Date.now();
+    if (last.time && now >= (last.time + 600) * 1000) throw new Error("expired");
+    return JSON.parse(last.message).k;
+  }
+
+  function pairingError(err, step) {
+    if (err.message === "no TV" || err.message === "expired") {
+      return "This code is missing or expired. Open sign-in on the TV and scan a fresh code.";
+    }
+    if (err.message === "relay 429") return "Too many sign-in requests. Wait a minute, then try again with a fresh TV code.";
+    if (step === "encrypt") return "This browser couldn't secure the sign-in. Open the link in an up-to-date Chrome or Safari tab.";
+    const reason = /^relay \d{3}$/.test(err.message) ? " (" + err.message + ")" : "";
+    return (step === "read" ? "Couldn't look up the TV code" : "Couldn't send the sign-in to the TV") +
+      reason + ". Check that this browser can reach ntfy.sh or try mobile data.";
+  }
+
+  // Check the relay before asking the user to complete Google's consent screen.
+  $("code").addEventListener("input", (e) => { e.target.removeAttribute("aria-invalid"); $("status").textContent = ""; e.target.value = format(normalizeCode(e.target.value)); });
+  $("start").addEventListener("submit", async (e) => {
     e.preventDefault();
     const code = normalizeCode($("code").value);
     if (code.length !== 8) return show("Enter the 8 letters and numbers shown on your TV.", "error");
+    $("go").disabled = true;
+    show("Checking the TV code…");
+    try {
+      await pairingKey(code);
+    } catch (err) {
+      return show(pairingError(err, "read"), "error");
+    } finally {
+      $("go").disabled = false;
+    }
+    if (normalizeCode($("code").value) !== code) return show("Check the new code and try again.");
     const auth = new URL("https://accounts.google.com/o/oauth2/v2/auth");
     auth.search = new URLSearchParams({
       client_id: CLIENT_ID,
@@ -96,21 +131,19 @@
       return show("Megh needs to see your Google Drive. Try again and leave the Drive box ticked.", "error");
     }
     show("Sending to your TV…");
+    let step = "read";
     try {
-      const keys = await fetch(`${RELAY}/${await topic("key", code)}/json?poll=1&since=all`).then((r) => r.text());
-      const last = keys.trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((m) => m.event === "message").pop();
-      if (!last) throw new Error("no TV");
-      const tvKey = JSON.parse(last.message).k;
+      const tvKey = await pairingKey(code);
+      step = "encrypt";
       const sealed = await seal(tvKey, params.get("code"));
+      step = "send";
       const sent = await fetch(`${RELAY}/${await topic("reply", code)}`, { method: "POST", body: JSON.stringify(sealed) });
       if (!sent.ok) throw new Error("relay " + sent.status);
-      show("Done. Look at your TV: your Drive is loading there.", "done");
+      show("Code sent. Check your TV to finish signing in.", "done");
     } catch (err) {
       $("start").hidden = false;
       $("code").value = format(code);
-      show(err.message === "no TV"
-        ? "That code isn't on any TV. Check it, or choose Start again on the TV for a new one."
-        : "Couldn't reach your TV. Check your connection and try again.", "error");
+      show(pairingError(err, step), "error");
     }
   }
 
