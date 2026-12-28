@@ -39,7 +39,7 @@ class TmdbClient(
     fun details(kind: TitleKind, id: Int): TitleInfo {
         val url = url("${if (kind == TitleKind.MOVIE) "movie" else "tv"}/$id") {
             addQueryParameter("language", "en-US")
-            addQueryParameter("append_to_response", "credits,translations,images")
+            addQueryParameter("append_to_response", if (kind == TitleKind.MOVIE) "credits,translations,images,videos" else "credits,translations,images")
             // Logos only come back in the languages asked for; null is "no text".
             addQueryParameter("include_image_language", "en,null,te,ta,hi,ml,kn")
         }
@@ -71,6 +71,12 @@ class TmdbClient(
             runtimeMinutes = d.runtime ?: d.episodeRunTime.firstOrNull(),
             genres = d.genres.map { it.name },
             cast = d.credits.cast.take(8).map { it.name },
+            characters = d.credits.cast.take(8).map { it.character.orEmpty() },
+            crew = d.credits.crew.filter { it.job in listOf("Director", "Original Music Composer", "Director of Photography", "Screenplay", "Writer") }
+                .distinctBy { it.job to it.name }.sortedBy { it.job != "Director" }.take(14),
+            featurette = d.videos.results.firstOrNull { it.official && it.site == "YouTube" &&
+                it.type in setOf("Behind the Scenes", "Featurette") && it.key.matches(Regex("[a-zA-Z0-9_-]{11}")) }?.key,
+            franchise = d.franchise, budget = d.budget, revenue = d.revenue,
             castPhotos = d.credits.cast.take(8).map { it.profilePath },
             originalLanguage = d.originalLanguage,
             detailsVersion = TitleInfo.CURRENT_DETAILS,

@@ -9,12 +9,12 @@ import dev.megh.core.media.TitleParser
  * name, which release names pack with all of this. Pure, so it's unit-tested.
  */
 object VideoBadges {
-    private val videoCodec = Regex("""(?i)(?<![a-z0-9])(hevc|[hx][ ._-]?265|avc|[hx][ ._-]?264|av1)(?![a-z0-9])""")
+    private val videoCodec = Regex("""(?i)(?<![a-z0-9])(hevc|[hx][ ._-]?265|avc|[hx][ ._-]?264|av0?1)(?![a-z0-9])""")
 
     fun codec(file: DriveFile): String? {
         val tag = videoCodec.find(file.name)?.value?.lowercase() ?: return null
         return when {
-            tag == "av1" -> "AV1"
+            tag == "av1" || tag == "av01" -> "AV1"
             tag == "hevc" || tag.endsWith("265") -> "HEVC"
             else -> "AVC"
         }

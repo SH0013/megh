@@ -43,6 +43,12 @@ data class TitleInfo(
     val releaseDate: String? = null,
     /** Each of [cast]'s TMDb portrait, in the same order; null where TMDb has none. Empty before details 7. */
     val castPhotos: List<String?> = emptyList(),
+    val characters: List<String> = emptyList(),
+    val crew: List<Credit> = emptyList(),
+    val franchise: Franchise? = null,
+    val featurette: String? = null,
+    val budget: Long? = null,
+    val revenue: Long? = null,
 ) {
     /** The portrait of [cast]'s member [index], if TMDb has one. */
     fun castPhoto(index: Int): String? = castPhotos.getOrNull(index)
@@ -52,12 +58,14 @@ data class TitleInfo(
     /** What to call it on screen: English, the same everywhere. */
     val displayTitle: String get() = title
 
+    val directors get() = crew.filter { it.job == "Director" }
+    val people get() = (cast + crew.map { it.name }).distinct()
     /** Fetched before Megh kept everything it now shows (language, English text). */
-    val stale: Boolean get() = originalLanguage == null || detailsVersion < CURRENT_DETAILS
+    val stale: Boolean get() = originalLanguage == null || detailsVersion < (if (kind == TitleKind.TV) 7 else CURRENT_DETAILS)
 
     companion object {
         /** 2: everything in English. 3: the title's logo. 5: a wordless card backdrop. 6: the release date. 7: cast portraits. */
-        const val CURRENT_DETAILS = 7
+        const val CURRENT_DETAILS = 8
 
         fun keyOf(kind: TitleKind, id: Int) = "${kind.name.lowercase()}:$id"
     }
@@ -114,10 +122,16 @@ internal data class SearchPage(val results: List<SearchResult> = emptyList())
 internal data class Genre(val name: String)
 
 @Serializable
-internal data class CastMember(val name: String, @SerialName("profile_path") val profilePath: String? = null)
+data class Credit(val name: String, val job: String, val id: Int = 0, @SerialName("profile_path") val photo: String? = null)
 
 @Serializable
-internal data class Credits(val cast: List<CastMember> = emptyList())
+data class Franchise(val id: Int, val name: String)
+
+@Serializable
+internal data class CastMember(val name: String, val character: String? = null, @SerialName("profile_path") val profilePath: String? = null)
+
+@Serializable
+internal data class Credits(val cast: List<CastMember> = emptyList(), val crew: List<Credit> = emptyList())
 
 @Serializable
 internal data class TranslationData(
@@ -136,7 +150,14 @@ internal data class Translation(
 internal data class Translations(val translations: List<Translation> = emptyList())
 
 @Serializable
+internal data class VideoClip(val site: String = "", val key: String = "", val type: String = "", val official: Boolean = false)
+
+@Serializable
+internal data class Videos(val results: List<VideoClip> = emptyList())
+
+@Serializable
 internal data class Details(
+    val videos: Videos = Videos(),
     val id: Int,
     val title: String? = null,
     val name: String? = null,
@@ -153,6 +174,9 @@ internal data class Details(
     val runtime: Int? = null,
     @SerialName("episode_run_time") val episodeRunTime: List<Int> = emptyList(),
     val genres: List<Genre> = emptyList(),
+    @SerialName("belongs_to_collection") val franchise: Franchise? = null,
+    val budget: Long? = null,
+    val revenue: Long? = null,
     val credits: Credits = Credits(),
     val translations: Translations = Translations(),
     val images: ImagesWire = ImagesWire(),

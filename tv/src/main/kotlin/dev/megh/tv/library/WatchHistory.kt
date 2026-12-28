@@ -1,6 +1,7 @@
 package dev.megh.tv.library
 
 import android.content.Context
+import android.util.AtomicFile
 import dev.megh.core.media.WatchEntry
 import dev.megh.core.media.WatchSync
 import kotlinx.serialization.builtins.MapSerializer
@@ -28,10 +29,13 @@ class WatchHistory(context: Context, email: String) {
     fun all(): Map<String, WatchEntry> = WatchSync.visible(raw())
 
     /** Everything stored, tombstones included: for syncing. */
-    fun raw(): Map<String, WatchEntry> = try {
-        file.takeIf { it.isFile }?.let { json.decodeFromString(serializer, it.readText()) } ?: emptyMap()
-    } catch (_: Exception) {
-        emptyMap() // Corrupt: start over rather than crash playback.
+    fun raw(): Map<String, WatchEntry> = synchronized(lock) {
+        try {
+            val text = AtomicFile(file).openRead().bufferedReader().use { it.readText() }
+            json.decodeFromString(serializer, text)
+        } catch (_: Exception) {
+            emptyMap() // Missing or corrupt: keep playback available.
+        }
     }
 
     fun get(fileId: String): WatchEntry? = all()[fileId]
@@ -59,13 +63,20 @@ class WatchHistory(context: Context, email: String) {
 
     private fun write(entries: Map<String, WatchEntry>) {
         file.parentFile?.mkdirs()
-        val temp = File(file.parentFile, "${file.name}.tmp")
-        temp.writeText(json.encodeToString(serializer, entries))
-        temp.renameTo(file)
+        val bytes = json.encodeToString(serializer, entries).toByteArray()
+        val atomic = AtomicFile(file)
+        val stream = atomic.startWrite()
+        try {
+            stream.write(bytes)
+            atomic.finishWrite(stream)
+        } catch (failure: Throwable) {
+            atomic.failWrite(stream)
+            throw failure
+        }
     }
 
-    fun delete() {
-        file.delete()
+    fun delete() = synchronized(lock) {
+        AtomicFile(file).delete()
     }
 
     private companion object {

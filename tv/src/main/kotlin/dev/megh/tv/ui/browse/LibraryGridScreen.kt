@@ -96,6 +96,7 @@ private fun GridFilters(titles: List<Title>, watch: Map<String, WatchEntry>, fil
         item { MeghButton({ open = "decade" }, size = ButtonSize.Small) { IconText(filter.decade.takeIf { it != Decade.ALL }?.label.orEmpty().ifEmpty { "Year" }, trailing = R.drawable.ic_chevron_down) } }
         item { MeghButton({ open = "sort" }, size = ButtonSize.Small) { IconText("Sort: ${filter.sort.label}", trailing = R.drawable.ic_chevron_down) } }
         item { MeghButton({ open = "watch" }, size = ButtonSize.Small) { IconText(filter.watch.takeIf { it != WatchFilter.ALL }?.label ?: "Watch status", trailing = R.drawable.ic_chevron_down) } }
+        item { dev.megh.tv.ui.SaveFilter(filter.copy(moviesOnly = when { titles.all { it is Title.Film } -> true; titles.all { it is Title.Series } -> false; else -> null })) }
         if (filter.actor != null) item { MeghButton({ onFilter(filter.copy(actor = null)) }, size = ButtonSize.Small) { IconText(filter.actor.orEmpty(), trailing = R.drawable.ic_close) } }
         if (!filter.isEmpty) item { MeghButton({ onFilter(LibraryFilter(sort = filter.sort)) }, size = ButtonSize.Small) { Text("Clear") } }
     }

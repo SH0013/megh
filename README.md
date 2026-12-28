@@ -6,9 +6,17 @@ Megh lets you open a folder of family photos or play a home video on the big
 screen using just the TV remote. Your files stay in Drive. You don't need to
 copy them to the TV or run a separate media server.
 
+## TV library and playback
+
+- Open **Settings → Primary Drive** to choose where to sync lists and combined progress. Each source still syncs its own history. All TVs using that primary share personal preferences. Deliberately removing a secondary account also removes its backup records and exclusive list entries on sync. A temporary outage preserves those records.
+- Hold Select on a matched title or open **More → Lists & details** to manage lists, hide recommendations or refresh credits. Saved rows appear on Home when they contain available titles. Use **Save smart collection** in the full grid to save a filter.
+- For personal Letterboxd ratings, place an exported `ratings.csv` in a linked Drive. Select **Settings → Import Letterboxd ratings**, choose the file and confirm the matched titles. Exact unique name and year matches update the current library. Other ratings remain unchanged. The Letterboxd QR opens the public movie page on a phone.
+- Press Down on movie details to explore credits, facts, available extras, QR links and file information. Audio and subtitle hints in file details use filename tags.
+- Media3 tries device decoding before the ARM libgav1 software extension. Throughput, color reproduction and HDR depend on the device. See `docs/MEGH-PREVIEW.md` for the test checklist.
+
 ## How it works
 
-1. **Pair the TV.** Enter the code shown on your TV on a phone or computer and sign in with Google. No companion app is required.
+1. **Pair the TV.** On the same private network, scan the QR code on your phone or enter the TV code at [Megh Link](https://sh0013.github.io/megh/link) on your computer. Sign in with Google and choose **Send to TV**.
 2. **Find a file.** Browse the same folders you use in Drive, switch between connected accounts, or search by filename.
 3. **Pick up where you left off.** Resume a video on another connected TV and adjust audio and subtitles with the remote.
 
@@ -29,7 +37,7 @@ add artwork and group episodes by season. Megh supplies no media catalog.
 - **Fit** shows the original picture and is the default. **Fill** crops to the display. **Zoom** also crops a screen-shaped frame by 1.35× to remove embedded bars. **Stretch** changes proportions. **Custom zoom** magnifies from 100% to 200%.
 - During playback use **Left** and **Right** to seek. Thumbnails come from recent frames held in memory or the new frame after seeking. No second video stream is opened.
 - **Settings** also offers playback information, switching movie copies at the same timestamp and previous or next playlist items. Different cuts may have different timing. When a chapter identifies an intro or credits, press **Select** on the skip prompt. The next episode countdown lasts 10 seconds. **Back** cancels it.
-- Choose **Versions** to play a specific movie file. This TV remembers that file across launches and account merges. A direct folder selection takes priority. The menu shows the codec when identified in the filename. If the player cannot decode AV1, it tries an HEVC copy of the same movie at the requested position, preferring a previously saved HEVC copy.
+- Choose **Versions** to play a specific movie file. This TV remembers that file across launches and account merges. A direct folder selection takes priority. The menu shows the codec when identified in the filename. If the player cannot decode AV1, it tries an HEVC or AVC copy of the same movie at the requested position, preferring a previously saved HEVC copy.
 - Hold **Select** on a Home card for more options. The avatar opens Settings.
 - Search offers **Clear search** and **Clear history**. Turn off **Save recent searches** in Settings to clear and stop recording searches on this TV.
 

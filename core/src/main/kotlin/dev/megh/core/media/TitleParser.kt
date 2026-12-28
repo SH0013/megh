@@ -93,7 +93,7 @@ object TitleParser {
     fun normalize(title: String): String =
         title.lowercase()
             .replace('&', ' ')
-            .filter { it.isLetterOrDigit() || it.isWhitespace() }
+            .filter { it.isLetterOrDigit() || it.isWhitespace() || it.category == CharCategory.NON_SPACING_MARK || it.category == CharCategory.COMBINING_SPACING_MARK }
             .split(Regex("\\s+")).filter { it.isNotEmpty() && it !in ARTICLES }
             .joinToString(" ")
 

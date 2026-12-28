@@ -17,20 +17,20 @@
   <h2>What Megh accesses</h2>
   <ul>
     <li><strong>Your Google account's email address</strong>, to tell your linked accounts apart on the TV.</li>
-    <li><strong>Your Google Drive, read-only</strong>, using Google's <code>drive.readonly</code> permission. Megh reads file names, folders, sizes, thumbnails and the videos and photos themselves, so it can build your library and play it. Other kinds of files are ignored.</li>
-    <li><strong>Megh's own hidden folder in your Drive</strong>, using Google's <code>drive.appdata</code> permission. Megh keeps one small file there: where you left each video, what you've finished, and the audio and subtitles you chose, so every TV you sign in on picks up where you left off. Only Megh can see this folder; it can't see the rest of your Drive through it.</li>
+    <li><strong>Your Google Drive, read-only</strong>, using Google's <code>drive.readonly</code> permission. Megh reads file names, folders, sizes, thumbnails and the videos and photos themselves, so it can build your library and play it. When you choose to import Letterboxd ratings, Megh reads the ratings.csv export you select.</li>
+    <li><strong>Megh's own hidden folder in your Drive</strong>, using Google's <code>drive.appdata</code> permission. Each linked account stores its own watch progress and track choices. If you choose a primary Drive, Megh also stores combined progress from all linked accounts there, including source account identifiers. It syncs lists, saved filters, folder preferences, imported ratings and markers for removed items through that account. Only Megh can see this folder; it can't see the rest of your Drive through it.</li>
   </ul>
-  <p>Megh can't change, upload or delete any of your own files. The only thing it writes is its watch-history file in its hidden folder.</p>
+  <p>Megh can't change, upload or delete any of your own files. It writes app data only in its hidden folders.</p>
 
   <h2>How signing in works</h2>
-  <p>You sign in with Google on Megh's sign-in page, on your phone or computer. Google gives that page a one-time code, which the page encrypts so that only your TV can read it, and leaves on a public message relay (<a href="https://ntfy.sh">ntfy.sh</a>) for your TV to collect. The relay never sees the code itself, your sign-in, your files or anything else about you. Your TV then completes the sign-in directly with Google.</p>
+  <p>You sign in with Google on your phone or computer. Megh encrypts the one-time sign-in code for the TV. With direct sign-in, your browser keeps the TV address and pairing details in the current tab during consent. When you choose Send to TV, the browser sends the encrypted code over your local network to the TV. The TV listens for up to ten minutes. Older versions use a public message relay (<a href="https://ntfy.sh">ntfy.sh</a>) to deliver the encrypted code. In both cases the TV completes sign-in directly with Google.</p>
 
   <h2>Where your data goes</h2>
   <ul>
     <li>Your videos and photos stream straight from Google to your TV. They are never sent to us or anyone else.</li>
     <li>Your sign-in is kept on the TV, encrypted with a key that never leaves the device, and is not backed up to the cloud.</li>
     <li>The TV keeps a list of your files and small thumbnails so the app opens quickly. This stays on the TV.</li>
-    <li>Your watch history is kept on the TV and in Megh's hidden folder in your own Drive. It doesn't go anywhere else.</li>
+    <li>Your TV stores library preferences and watch history. Choose a primary account only if you want other TVs linked to it to receive those preferences and backups. Removing a secondary account clears its combined backup entries and exclusive saved items at the next successful sync. Its own Drive history remains.</li>
     <li>Megh has no analytics, advertising or tracking, and doesn't collect crash reports.</li>
     <li>We don't sell, share or transfer your data. We never receive it in the first place.</li>
   </ul>
@@ -43,7 +43,7 @@
     <li>In Megh, go to <strong>Settings</strong>, choose the account and remove it. This deletes it from the TV and asks Google to cancel Megh's access.</li>
     <li>You can also cancel access at any time at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.</li>
     <li>Uninstalling Megh deletes everything it stored on the TV.</li>
-    <li>To delete the watch-history file in your Drive, open Google Drive on the web, go to <strong>Settings → Manage apps</strong>, find Megh and choose <strong>Delete hidden app data</strong>.</li>
+    <li>To delete all Megh app data in a Drive, including any primary backup and saved lists, open Google Drive on the web, go to <strong>Settings → Manage apps</strong>, find Megh and choose <strong>Delete hidden app data</strong>.</li>
   </ul>
 
   <h2>Children</h2>

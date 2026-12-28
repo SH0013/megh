@@ -73,7 +73,8 @@ object BackendSelector {
         val av1 = if (video.isEmpty()) VideoBadges.codec(current) == "AV1"
         else video.any { it.mimeType == "video/av01" || it.mimeType == "video/av1" || it.codecs?.startsWith("av01") == true }
         if (!av1) return null
-        val candidates = copies.filter { it.id != current.id && VideoBadges.codec(it) == "HEVC" }
+        val candidates = copies.filter { it.id != current.id && VideoBadges.codec(it) in setOf("HEVC", "AVC") }
+            .sortedBy { VideoBadges.codec(it) != "HEVC" }
         return candidates.firstOrNull { it.id == preferredId }
             ?: candidates.firstOrNull { it.account == current.account }
             ?: candidates.firstOrNull()

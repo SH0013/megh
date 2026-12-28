@@ -22,6 +22,17 @@ import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 
+// Drive order can put thousands of episodes before the first film.
+internal fun matchingOrder(titles: List<TitleGuess>): List<TitleGuess> {
+    val (movies, episodes) = titles.partition { it is TitleGuess.Movie }
+    return buildList {
+        repeat(maxOf(movies.size, episodes.size)) { i ->
+            movies.getOrNull(i)?.let { add(it) }
+            episodes.getOrNull(i)?.let { add(it) }
+        }
+    }
+}
+
 /**
  * Looks up every not-yet-matched video on TMDb, one search per title (copies
  * and episodes share it), a few at a time. Results arrive through [onProgress]
@@ -61,22 +72,28 @@ class TitleMatcher(private val tmdb: TmdbClient) {
         // Nobody's film: personal videos straight away.
         guesses[null]?.let { files -> meta = meta.copy(files = meta.files + files.associate { it.id to null }) }
         var sinceReport = 0
+        var batch = 4
+        var lastReport = System.nanoTime()
 
-        val parallel = Semaphore(PARALLEL)
+        val queue = matchingOrder(guesses.keys.filterNotNull()).iterator()
         coroutineScope {
-            guesses.filterKeys { it != null }.map { (guess, files) ->
+            List(PARALLEL) {
                 async {
-                    parallel.withPermit {
+                    while (true) {
+                        val guess = lock.withLock { if (queue.hasNext()) queue.next() else null } ?: break
+                        val files = guesses.getValue(guess)
                         val found = try {
-                            resolve(guess!!, files.map { it.id }) { key -> lock.withLock { meta.titles[key] } }
+                            resolve(guess, files.map { it.id }) { key -> lock.withLock { meta.titles[key] } }
                         } catch (_: IOException) {
-                            return@withPermit
+                            continue
                         }
                         lock.withLock {
                             meta = found(meta)
-                            if (++sinceReport >= REPORT_EVERY) {
+                            if (++sinceReport >= batch || System.nanoTime() - lastReport >= 8_000_000_000L) {
                                 sinceReport = 0
                                 onProgress(meta)
+                                batch = (batch * 2).coerceAtMost(96)
+                                lastReport = System.nanoTime()
                             }
                         }
                     }

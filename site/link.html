@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#000000">
+<meta name="referrer" content="no-referrer">
 <title>Sign in · Megh</title>
 <link rel="stylesheet" href="style.css">
 <style>
@@ -11,7 +12,8 @@
   label { display: block; margin: 24px 0 8px; color: var(--muted); }
   input {
     font: 600 1.6rem/1.2 ui-monospace, "SF Mono", Consolas, monospace; letter-spacing: 0.12em;
-    width: 100%; max-width: 320px; padding: 12px 16px; text-transform: uppercase;
+    width: 100%; max-width: 390px; padding: 12px 16px; text-transform: uppercase;
+    font-size: clamp(1rem, 5vw, 1.5rem);
     color: var(--text); background: #141414;
     border: 1px solid #707078; border-radius: 12px;
   }
@@ -41,18 +43,23 @@
   <h1>Sign in to Megh on your TV</h1>
 
   <form id="start">
-    <label for="code">Code shown on your TV</label>
-    <input id="code" aria-describedby="status" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX" maxlength="9">
+    <p id="direct" hidden></p>
+    <div id="manual">
+    <p class="muted">Use the same Wi-Fi as your TV. On a phone, you can scan the TV’s QR code instead.</p>
+    <label for="code">Enter the code on your TV</label>
+    <input id="code" aria-describedby="status" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXXX XXXXX" maxlength="16">
     <br>
-    <button id="go" type="submit">Sign in with Google</button>
-    <p class="muted">Google may say it hasn't verified Megh yet. Choose <strong>Continue</strong>, then allow access to your Google Drive.</p>
+    </div>
+    <button id="go" type="submit">Continue</button>
+    <p class="muted" id="hint">Next, choose your Google account and allow Drive access.</p>
   </form>
 
   <p id="status" role="status" aria-live="polite" aria-atomic="true" class="muted"></p>
+  <button id="send" hidden>Send to TV</button>
 </main>
 
 <script type="module">
-  import { normalizeCode, seal, topic } from "./link-crypto.js";
+  import { base64Url, normalizeCode, seal, topic } from "./link-crypto.js";
 
   // Public by design. The TV swaps the code for tokens with the matching secret.
   const CLIENT_ID = "7046226232-65th5hmhgfjq2s6lm87msqneq9i2eh9e.apps.googleusercontent.com";
@@ -65,14 +72,34 @@
   const $ = (id) => document.getElementById(id);
 
   function show(text, kind) {
-    $("code").setAttribute("aria-invalid", String(kind === "error" && normalizeCode($("code").value).length !== 8));
+    $("code").setAttribute("aria-invalid", String(kind === "error" && !direct));
     if (kind === "error") $("code").focus();
     $("status").textContent = text;
     $("status").className = kind || "muted";
   }
 
   function format(code) {
-    return code.length > 4 ? code.slice(0, 4) + "-" + code.slice(4) : code;
+    return code.match(code.length > 10 ? /.{1,4}/g : /.{1,5}/g)?.join(" ") || "";
+  }
+
+  // The prefix encodes a private network address. The random suffix stays on the LAN.
+  function laptopAddress(code) {
+    const letters = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+    if (![10,13].includes(code.length) || [...code].some(c => !letters.includes(c))) return null;
+    const prefix = code.slice(0, -8);
+    const n = [...prefix].reduce((v,c) => v * letters.length + letters.indexOf(c), 0);
+    let ip;
+    if (prefix.length === 2) {
+      if (n >= 768) return null;
+      ip = n < 256 ? [10,0,0,n] : [192,168,(n >> 8) - 1,n & 255];
+    } else if (n < 16777216) {
+      ip = [10,n >> 16,(n >> 8) & 255,n & 255];
+    } else if (n < 17825792) {
+      ip = [172,16 + ((n - 16777216) >> 16),(n >> 8) & 255,n & 255];
+    } else if (n < 17891328) {
+      ip = [192,168,(n >> 8) & 255,n & 255];
+    } else return null;
+    return "http://" + ip.join(".") + ":8787/" + code;
   }
 
   async function pairingKey(code) {
@@ -98,12 +125,71 @@
       reason + ". Check that this browser can reach ntfy.sh or try mobile data.";
   }
 
+  // Keep the TV's address and public key in this tab, outside Google's redirect URL.
+  let direct = null;
+  function validTV({tv, key, challenge}) {
+    if (!/^\d{1,3}(\.\d{1,3}){3}:\d{4,5}$/.test(tv)) return false;
+    const [ip, port] = tv.split(":");
+    const octets = ip.split(".").map(Number);
+    const [a,b] = octets;
+    return octets.join(".") === ip && octets.every(n => n <= 255) &&
+      (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168)) &&
+      +port >= 1024 && +port <= 65535 &&
+      /^[A-Za-z0-9_-]{87}$/.test(key) && /^[A-Za-z0-9_-]{43}$/.test(challenge);
+  }
+
+  function authorize(state, challenge) {
+    const auth = new URL("https://accounts.google.com/o/oauth2/v2/auth");
+    auth.search = new URLSearchParams({
+      client_id: CLIENT_ID, redirect_uri: REDIRECT, response_type: "code",
+      scope: SCOPES, access_type: "offline", prompt: "consent select_account",
+      include_granted_scopes: "true", state,
+      ...(challenge ? {code_challenge: challenge, code_challenge_method: "S256"} : {}),
+    });
+    location.assign(auth);
+  }
+
+  async function finishDirect(params, state) {
+    try {
+      const data = JSON.parse(sessionStorage.getItem("megh." + state));
+      sessionStorage.removeItem("megh." + state);
+      if (!data || !validTV(data) || Date.now() > data.expires) {
+        return show("This sign-in expired or opened in another tab. Scan the TV again.", "error");
+      }
+      if (!params.get("code") || !(params.get("scope") || "").includes("drive.readonly")) {
+        return show("Google Drive access was not granted. Scan the TV again to retry.", "error");
+      }
+      const sealed = await seal(data.key, params.get("code"));
+      const payload = base64Url(new TextEncoder().encode(JSON.stringify(sealed)));
+      show("Send the encrypted sign-in to " + data.tv + " on your Wi-Fi. Only continue if this address matches your TV.");
+      $("send").hidden = false;
+      const route = data.localPost ? "/finish#" : "/receive/";
+      $("send").onclick = () => location.assign("http://" + data.tv + route + payload);
+    } catch {
+      show("Could not finish direct sign-in. Scan the TV again in a regular browser tab.", "error");
+    }
+  }
+
   // Check the relay before asking the user to complete Google's consent screen.
   $("code").addEventListener("input", (e) => { e.target.removeAttribute("aria-invalid"); $("status").textContent = ""; e.target.value = format(normalizeCode(e.target.value)); });
   $("start").addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (direct) {
+      const state = "local." + base64Url(crypto.getRandomValues(new Uint8Array(24)));
+      try {
+        sessionStorage.setItem("megh." + state, JSON.stringify(direct));
+      } catch {
+        return show("Allow session storage in this tab to continue.", "error");
+      }
+      return authorize(state, direct.challenge);
+    }
     const code = normalizeCode($("code").value);
-    if (code.length !== 8) return show("Enter the 8 letters and numbers shown on your TV.", "error");
+    const local = laptopAddress(code);
+    if (local) {
+      show("Connecting to your TV…");
+      return location.assign(local);
+    }
+    if (code.length !== 8) return show("Check the code on the TV. Spaces and capital letters are optional.", "error");
     $("go").disabled = true;
     show("Checking the TV code…");
     try {
@@ -114,24 +200,16 @@
       $("go").disabled = false;
     }
     if (normalizeCode($("code").value) !== code) return show("Check the new code and try again.");
-    const auth = new URL("https://accounts.google.com/o/oauth2/v2/auth");
-    auth.search = new URLSearchParams({
-      client_id: CLIENT_ID,
-      redirect_uri: REDIRECT,
-      response_type: "code",
-      scope: SCOPES,
-      access_type: "offline",
-      prompt: "consent select_account",
-      include_granted_scopes: "true",
-      state: code,
-    });
-    location.assign(auth);
+    authorize(code);
   });
 
   // Step 2: back from Google. Seal the one-time code for the TV and hand it over.
   async function finish(params) {
     $("start").hidden = true;
     history.replaceState(null, "", location.pathname);
+    const state = params.get("state") || "";
+    if (state.startsWith("local.")) return finishDirect(params, state);
+    if (!/^[A-Z0-9]{8}$/.test(state)) return show("Invalid sign-in. Start again on your TV.", "error");
     const code = normalizeCode(params.get("state") || "");
     if (params.get("error")) {
       $("start").hidden = false;
@@ -164,8 +242,22 @@
   if (params.has("code") || params.has("error")) {
     finish(params);
   } else {
-    const fromTv = new URLSearchParams(location.hash.slice(1)).get("c");
-    if (fromTv) $("code").value = format(normalizeCode(fromTv));
+    const fragment = new URLSearchParams(location.hash.slice(1));
+    if (fragment.has("tv")) {
+      history.replaceState(null, "", location.pathname);
+      const data = {tv: fragment.get("tv"), key: fragment.get("key"), challenge: fragment.get("challenge")};
+      if (validTV(data)) {
+        direct = {...data, localPost: params.get("v") === "direct2", expires: Date.now() + 600000};
+        $("manual").hidden = true;
+        $("direct").hidden = false;
+        $("go").textContent = "Sign in with Google";
+        $("hint").textContent = "Allow Drive access, then select Send to TV.";
+        $("direct").textContent = "Direct sign-in to " + data.tv + ". Only continue if you opened this link from your own TV on the same Wi-Fi.";
+      } else {
+        $("start").hidden = true;
+        show("Invalid TV link. Scan the QR code again.", "error");
+      }
+    } else if (fragment.has("c")) $("code").value = format(normalizeCode(fragment.get("c")));
   }
 </script>
 </body>

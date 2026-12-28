@@ -29,6 +29,7 @@ enum class WatchFilter(val label: String) {
 }
 
 /** What a Movies or TV Shows grid shows. Null genre or language means any. */
+@kotlinx.serialization.Serializable
 data class LibraryFilter(
     val sort: SortOrder = SortOrder.TITLE,
     val genre: String? = null,
@@ -37,6 +38,8 @@ data class LibraryFilter(
     val watch: WatchFilter = WatchFilter.ALL,
     /** Only films and shows with this actor (from a "Your stars" row). */
     val actor: String? = null,
+    val moviesOnly: Boolean? = null,
+    val afterYear: Int? = null,
 ) {
     /** Nothing narrowed: the whole library, only sorted. */
     val isEmpty: Boolean get() = genre == null && language == null && decade == Decade.ALL && watch == WatchFilter.ALL && actor == null
@@ -47,11 +50,13 @@ object LibraryQuery {
 
     fun apply(titles: List<Title>, filter: LibraryFilter, watch: Map<String, WatchEntry>): List<Title> =
         titles
+            .filter { filter.moviesOnly == null || (it is Title.Film) == filter.moviesOnly }
+            .filter { filter.afterYear == null || (it.info.year ?: 0) > filter.afterYear }
             .filter { filter.genre == null || filter.genre in it.info.genres }
             .filter { filter.language == null || it.info.originalLanguage == filter.language }
             .filter { t -> filter.decade == Decade.ALL || t.info.year?.let { it >= filter.decade.from && it < filter.decade.until } == true }
             .filter { filter.watch == WatchFilter.ALL || state(it, watch) == filter.watch }
-            .filter { filter.actor == null || filter.actor in it.info.cast }
+            .filter { filter.actor == null || filter.actor in it.info.people }
             .sortedWith(
                 when (filter.sort) {
                     SortOrder.TITLE -> compareBy(String.CASE_INSENSITIVE_ORDER) { it.info.displayTitle }
@@ -96,6 +101,7 @@ data class SearchResults(
     val people: List<Person> = emptyList(),
     val files: List<DriveFile> = emptyList(),
     val folders: List<FolderNode> = emptyList(),
+    val collaborators: List<Person> = emptyList(),
 ) {
     val isEmpty: Boolean get() = titles.isEmpty() && people.isEmpty() && files.isEmpty() && folders.isEmpty()
 }
@@ -109,21 +115,38 @@ object LibrarySearch {
         val titles = catalog.movies.map { Title.Film(it) } + catalog.shows.map { Title.Series(it) }
 
         val foundTitles = titles
-            .map { t -> t to maxOf(score(q, t.info.displayTitle), score(q, t.info.title)) }
+            .map { t -> t to maxOf(score(q, t.info.localTitle.orEmpty()), score(q, t.info.title),
+                t.info.characters.maxOfOrNull { score(q, it) } ?: 0) }
             .filter { it.second > 0 }
             .sortedWith(compareByDescending<Pair<Title, Int>> { it.second }.thenByDescending { it.first.info.year ?: 0 })
             .map { it.first }
             .take(limit)
 
         val people = titles
-            .flatMap { t -> t.info.cast.map { it to t } }
+            .flatMap { t -> t.info.people.map { it to t } }
             .filter { score(q, it.first) >= WORD }
             .groupBy({ it.first }, { it.second })
             .map { (name, theirs) -> Person(name, theirs.distinctBy { it.info.key }.sortedByDescending { it.info.year ?: 0 }) }
             .sortedByDescending { it.titles.size }
             .take(10)
 
+        val subject = people.singleOrNull { TitleParser.normalize(it.name) == q } ?: people.singleOrNull()
+        val collaborators = subject?.titles.orEmpty()
+            .flatMap { title -> title.info.people.distinct().filter { it != subject?.name }.map { it to title } }
+            .groupBy({ it.first }, { it.second })
+            .filterValues { it.size >= 2 }
+            .map { (name, shared) -> Person(name, shared) }
+            .sortedByDescending { it.titles.size }.take(10)
+
         val inTitles = foundTitles.flatMap { it.files }.map { it.id }.toSet()
+        val episodeHits = catalog.shows.flatMap { show ->
+            val series = TitleParser.normalize(show.info.title)
+            show.episodes.filter { ep ->
+                val number = "s" + ep.season.toString().padStart(2, '0') + "e" + ep.episode.toString().padStart(2, '0')
+                score(q, ep.name) >= WORD || q == number || q == "s${ep.season}e${ep.episode}" ||
+                    q == "season ${ep.season}" || q == "$series $number"
+            }.map { it.best }
+        }
         val foundFiles = files
             .filter { it.id !in inTitles }
             .map { it to score(q, it.name) }
@@ -138,7 +161,7 @@ object LibrarySearch {
             .sortedByDescending { it.second }
             .map { it.first }
             .take(20)
-        return SearchResults(foundTitles, people, foundFiles, foundFolders)
+        return SearchResults(foundTitles, people, (episodeHits + foundFiles).distinctBy { it.id }.take(limit), foundFolders, collaborators)
     }
 
     private fun allFolders(tree: FolderTree): List<FolderNode> {
@@ -162,7 +185,7 @@ object LibrarySearch {
             t.startsWith(normalizedQuery) -> START
             t.split(' ').any { it.startsWith(normalizedQuery) } -> WORD
             t.contains(normalizedQuery) -> INSIDE
-            TmdbMatching.phonetic(t).contains(TmdbMatching.phonetic(normalizedQuery)) -> INSIDE
+            TmdbMatching.phonetic(normalizedQuery).let { it.isNotBlank() && TmdbMatching.phonetic(t).contains(it) } -> INSIDE
             else -> 0
         }
     }

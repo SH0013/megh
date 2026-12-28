@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,8 +66,13 @@ fun FolderBrowserScreen(
     onSlideshow: (List<DriveFile>) -> Unit,
     grabFocus: Boolean,
 ) {
-    val folders = remember(tree, folderId) { if (folderId == null) tree.roots else tree.folders(folderId) }
-    var byDate by remember { mutableStateOf(false) }
+    val store = LocalLibrary.current?.personal
+    val personal = currentPreferences()
+    val folders = remember(tree, folderId, personal) {
+        if (folderId == null) (personal.keys("pin/").mapNotNull { tree.node(it.removePrefix("pin/")) } + tree.roots).distinctBy { it.id }
+        else tree.folders(folderId).sortedByDescending { personal["pin/" + it.id] != null }
+    }
+    val byDate = personal["sort/$folderId"] != null
     val files = remember(tree, folderId, byDate) {
         val inHere = folderId?.let(tree::files).orEmpty()
         if (byDate) inHere.sortedByDescending { it.createdTime ?: it.modifiedTime ?: "" } else inHere
@@ -77,6 +83,10 @@ fun FolderBrowserScreen(
 
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.padding(start = 48.dp, top = 32.dp, end = 48.dp, bottom = 8.dp)) {
+            if (folderId != null) {
+                val size = tree.totalBytes(folderId)?.let { " \u00b7 " + dev.megh.core.drive.MediaLabels.bytes(it) }.orEmpty()
+                Text("${tree.videoCount(folderId)} videos including subfolders$size", color = MeghColors.TextMuted)
+            }
             val crumbs = folderId?.let(tree::path).orEmpty()
             Text(crumbs.lastOrNull()?.name ?: "Folders", style = MeghType.PageTitle, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
@@ -94,7 +104,7 @@ fun FolderBrowserScreen(
             verticalArrangement = Arrangement.spacedBy(20.dp),
             modifier = Modifier.fillMaxSize(),
         ) {
-            if (files.isNotEmpty()) {
+            if (folderId != null) {
                 item(key = "actions", span = { GridItemSpan(maxLineSpan) }) {
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         if (videos.isNotEmpty()) {
@@ -102,7 +112,7 @@ fun FolderBrowserScreen(
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(R.drawable.ic_play, size = 18.dp)
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Play all ${videos.size}")
+                                    Text("Play ${videos.size} videos here")
                                 }
                             }
                         }
@@ -112,9 +122,13 @@ fun FolderBrowserScreen(
                             }
                         }
                         MeghButton(
-                            onClick = { byDate = !byDate },
+                            onClick = { store?.edit { it.set("sort/$folderId", if (byDate) null else "date") } },
                             modifier = if (folders.isEmpty() && videos.isEmpty() && photos.isEmpty()) Modifier.focusRequester(first) else Modifier,
                         ) { Text(if (byDate) "Sort: Newest first" else "Sort: A–Z") }
+                        val pinned = personal["pin/$folderId"] != null
+                        MeghButton({ store?.edit { it.set("pin/$folderId", if (pinned) null else "yes") } }) {
+                            Text(if (pinned) "Unpin" else "Pin")
+                        }
                     }
                 }
             }

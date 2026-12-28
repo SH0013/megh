@@ -141,6 +141,7 @@ data class Catalog(
     /** The library's own biggest genres, each with its films. */
     val genres: List<Pair<String, List<Movie>>> = emptyList(),
     val bonusVideoIds: Set<String> = emptySet(),
+    val extras: Map<String, List<DriveFile>> = emptyMap(),
 ) {
     val isEmpty: Boolean get() = movies.isEmpty() && shows.isEmpty() && personalVideos.isEmpty() && photos.isEmpty()
 
@@ -279,6 +280,7 @@ data class Catalog(
                 movies = movies,
                 shows = shows,
                 bonusVideoIds = bonus,
+                extras = snapshot.extrasByTitle(titles, bonus - matchedIds),
                 personalVideos = rows.filter { it.videos.isNotEmpty() },
                 photos = rows.filter { it.photos.isNotEmpty() },
                 recentlyAdded = titles.sortedByDescending { it.addedAt }.take(30),

@@ -172,6 +172,7 @@ fun WithCardMenu(target: CardTarget, content: @Composable () -> Unit) {
  */
 @Composable
 fun CardMenu(
+    onManage: (() -> Unit)? = null,
     title: String,
     watched: Boolean,
     inProgress: Boolean,
@@ -193,6 +194,7 @@ fun CardMenu(
                 if (onWatched != null) MeghButton(onClick = { onWatched(!watched); onDismiss() }, modifier = Modifier.fillMaxWidth().focusRequester(first)) {
                     Text(if (watched) "Mark as unwatched" else "Mark as watched")
                 }
+                if (onManage != null) MeghButton({ onDismiss(); onManage() }, Modifier.fillMaxWidth()) { Text("Lists & details") }
                 if (inProgress && onRemoveFromContinue != null) {
                     MeghButton(onClick = { onRemoveFromContinue(); onDismiss() }, modifier = Modifier.fillMaxWidth()) { Text("Remove from Continue watching") }
                 }

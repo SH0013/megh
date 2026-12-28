@@ -350,13 +350,14 @@ class PlayerActivity : ComponentActivity(), PlaybackEngine.Listener {
 
     private fun tryHevc(probe: ProbeReport?, position: Long): Boolean {
         if (redirecting) return true
-        if (started || isFinishing || intent.getBooleanExtra(EXTRA_HEVC_FALLBACK, false)) return false
+        if (isFinishing || intent.getBooleanExtra(EXTRA_HEVC_FALLBACK, false)) return false
         val film = item.film ?: return false
         val preferred = settings.movieCopy(film, emptyMap())
         val copy = BackendSelector.hevcAlternative(item.file, film.files, preferred.id, probe) ?: return false
         if (index !in items.indices || (copy.account == null && !intent.hasExtra(EXTRA_EMAIL))) return false
         redirecting = true
-        Log.i("MeghPlayer", "AV1 unavailable, opening HEVC copy")
+        val codec = dev.megh.core.drive.VideoBadges.codec(copy)
+        android.widget.Toast.makeText(this, "AV1 unavailable · Opening $codec version", android.widget.Toast.LENGTH_SHORT).show()
         openVersion(copy, position, automatic = true)
         return true
     }

@@ -43,6 +43,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.tv.material3.Text
 import coil.ImageLoader
+import dev.megh.core.media.discover
 import dev.megh.core.AccessError
 import dev.megh.core.drive.DriveFile
 import dev.megh.core.drive.FolderRow
@@ -100,8 +101,8 @@ fun MeghApp(vm: AppViewModel, rescue: FocusRescue = remember { FocusRescue() }) 
             val focus = remember { FocusRequester() }
             MessageScreen(
                 title = "Your Drive, on your TV",
-                message = "Sign in with Google using a short code on your phone or computer. No app to install, and no server to set up.",
-                action = "Get started",
+                message = "Scan a QR code with your phone or enter a code on your laptop. Use the same Wi-Fi as this TV.",
+                action = "Sign in with Google",
                 onAction = addAccount,
                 focus = Modifier.focusRequester(focus),
             )
@@ -124,6 +125,14 @@ private fun Shell(
 ) {
     val context = LocalContext.current
     val watch by vm.watch.collectAsState()
+    val personal by vm.personal.data.collectAsState()
+    val feedback by vm.feedback.collectAsState()
+    LaunchedEffect(feedback) {
+        if (feedback.isNotBlank()) {
+            android.widget.Toast.makeText(context, feedback, android.widget.Toast.LENGTH_SHORT).show()
+            vm.feedback.value = ""
+        }
+    }
     val catalog by vm.catalog.collectAsState()
     val tree by vm.tree.collectAsState()
     val view by vm.view.collectAsState()
@@ -268,11 +277,14 @@ private fun Shell(
     }
 
     var menuTarget by remember { mutableStateOf<CardTarget?>(null) }
+    var manage by remember { mutableStateOf<Title?>(null) }
+    manage?.let { ManageTitle(it, vm) { manage = null } }
     menuTarget?.let { target ->
         val entries = target.files.map { watch[it.id] }
         val videos = target.files.filter { it.isVideo }
         CardMenu(
             title = target.label,
+            onManage = target.title?.let { title -> { manage = title } },
             watched = videos.isNotEmpty() && entries.all { it?.finished == true },
             inProgress = entries.any { it?.resumable == true },
             onWatched = if (videos.isEmpty()) null else { watched -> vm.setWatched(videos, watched) },
@@ -287,7 +299,7 @@ private fun Shell(
         )
     }
 
-    CompositionLocalProvider(LocalReturnFocus provides returnFocus, LocalCardOpener provides { menuTarget = it }) {
+    CompositionLocalProvider(LocalLibrary provides vm, LocalReturnFocus provides returnFocus, LocalCardOpener provides { menuTarget = it }) {
     var reselect by remember { mutableStateOf(0) }
     val settled = remember { androidx.compose.runtime.mutableStateMapOf<Page, Boolean>() }
     // A layer under a settled page isn't drawn: at 4K every hidden layer was a full repaint per frame.
@@ -318,13 +330,20 @@ private fun Shell(
     }
     // Home: films and shows together, then the Drive's own videos and photos.
     val everything = remember(films, shows) { films + shows }
-    val personal = remember(catalog) {
+    val full = !library.loading && library.error == null && (accounts.size == 1 || view == AppViewModel.ALL)
+    LaunchedEffect(everything, watch, full, personal) {
+        vm.personal.edit { it.reconcile(everything, watch, full) }
+    }
+    val discovery = remember(everything, watch, personal) {
+        personal.discover(everything, watch, System.currentTimeMillis() / 86400000L)
+    }
+    val personalVideos = remember(catalog) {
         catalog.personalVideos.flatMap { it.videos }.sortedByDescending { it.createdTime ?: it.modifiedTime ?: "" }.take(30)
     }
     val homeDrive = remember(catalog, library) {
         listOfNotNull(
             library.recentVideos.filterNot { it.id in catalog.bonusVideoIds }.takeIf { everything.isEmpty() && it.isNotEmpty() }?.let { v -> DriveRow("recentFiles", "Recently added", v.take(30)) { openFile(it, v) } },
-            personal.takeIf { it.isNotEmpty() }?.let { v -> DriveRow("personal", "Your videos", v) { openFile(it, v) } },
+            personalVideos.takeIf { it.isNotEmpty() }?.let { v -> DriveRow("personal", "Your videos", v) { openFile(it, v) } },
             library.recentPhotos.takeIf { it.isNotEmpty() }?.let { v -> DriveRow("photos", "Photos", v.take(30)) { openFile(it, v) } },
         )
     }
@@ -375,8 +394,8 @@ private fun Shell(
                         onAction = vm::retry,
                     )
                     landing -> androidx.compose.runtime.key(tab, view) {
-                        val rows = remember(collection, watch, catalog) {
-                            if (tab == Tab.HOME) dev.megh.core.media.LibraryRows.home(catalog, collection, watch)
+                        val rows = remember(collection, watch, catalog, personal) {
+                            if (tab == Tab.HOME) dev.megh.core.media.LibraryRows.home(catalog, collection, watch, personal, discovery)
                             else if (isShow) dev.megh.core.media.LibraryRows.build(collection, watch, maxActors = 4, maxGenres = 4)
                             else dev.megh.core.media.LibraryRows.build(collection, watch)
                         }
@@ -391,10 +410,15 @@ private fun Shell(
                                 Tab.SHOWS -> PageTools("TV Shows", "All shows")
                                 else -> null
                             },
+                            homeFeature = if (tab == Tab.HOME) discovery.firstOrNull() else null,
                             homeCatalog = if (tab == Tab.HOME) catalog else null,
                             driveRows = if (tab == Tab.HOME) homeDrive else emptyList(),
                         )
                     }
+                    library.loading && (tab == Tab.MOVIES || tab == Tab.SHOWS) -> MessageScreen(
+                        if (tab == Tab.MOVIES) "Finding films…" else "Finding TV shows…",
+                        "Checking ${library.videos.size} videos. You can browse Folders while titles appear.",
+                        action = "Open Folders", onAction = { tabName = Tab.FOLDERS.name })
                     tab == Tab.MOVIES -> MessageScreen("No films yet", "Films appear here as Megh recognises them. Everything else is in Folders.",
                         action = "Open Folders", onAction = { tabName = Tab.FOLDERS.name })
                     tab == Tab.SHOWS -> MessageScreen("No TV shows yet", "Episodes named like \"Show S01E02\" appear here, grouped by season.",
@@ -469,8 +493,12 @@ private fun Shell(
                         .focusRestorer()
                         .focusGroup(),
                 ) {
-                    // A page that hasn't placed focus itself after a moment still gets it.
-                    LaunchedEffect(page) {
+                    // Recheck on Back and when a refresh removes the focused item.
+                    // Covered pages must never pull the remote onto a hidden row.
+                    val needsFocus = index == pages.lastIndex && !holdsFocus &&
+                        pendingFocus == null && menuTarget == null && manage == null
+                    LaunchedEffect(page, needsFocus) {
+                        if (!needsFocus) return@LaunchedEffect
                         repeat(12) {
                             kotlinx.coroutines.delay(60)
                             if (holdsFocus) return@LaunchedEffect
@@ -485,7 +513,7 @@ private fun Shell(
                             onFindTitle = if (BuildConfig.TMDB_TOKEN.isNotBlank()) ({ push(Page.WrongMatch("file:" + page.file.id)) }) else null,
                         ) { startMs -> play(page.file, startMs) }
                         is Page.TitlePage -> catalog.title(page.key)?.let { title ->
-                            val similar = remember(title.info.key, catalog) { catalog.similarTo(title) }
+                            val similar = remember(title.info.key, catalog, personal) { catalog.similarTo(title).filter { personal["list/Hidden/" + it.info.key] == null } }
                             TitleDetailsScreen(
                                 title, images, watch,
                                 // An episode gets its show as the playlist (see play()).

@@ -188,7 +188,17 @@ fun SearchScreen(
                 Section("People") {
                     items(results.people, key = { it.name }) { person ->
                         MeghButton(onClick = { onSearched(query.trim()); onOpenPerson(person.name) }) {
-                            Text("${person.name} · ${person.titles.size}")
+                            val roles = person.titles.flatMap { item -> item.info.crew.filter { it.name == person.name }.map { it.job } }.distinct()
+                            Text(listOf(person.name, roles.joinToString().ifEmpty { "Cast" }, person.titles.size.toString()).joinToString(" · "))
+                        }
+                    }
+                }
+            }
+            if (results.collaborators.isNotEmpty()) item("collaborators") {
+                Section("Frequent collaborators") {
+                    items(results.collaborators, key = { it.name }) { person ->
+                        MeghButton(onClick = { onSearched(query.trim()); onOpenPerson(person.name) }) {
+                            Text("${person.name} \u00b7 ${person.titles.size} together")
                         }
                     }
                 }
@@ -200,7 +210,7 @@ fun SearchScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(R.drawable.ic_folder, size = 18.dp)
                                 Spacer(Modifier.width(6.dp))
-                                Text("${folder.name} · ${folder.count}")
+                                Text(listOfNotNull(folder.name, tree?.path(folder.id)?.dropLast(1)?.lastOrNull()?.name, folder.count.toString()).joinToString(" · "))
                             }
                         }
                     }

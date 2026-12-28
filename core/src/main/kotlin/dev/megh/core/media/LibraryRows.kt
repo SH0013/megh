@@ -17,7 +17,8 @@ object LibraryRows {
     const val MIN_FOR_ROW = 4
 
     /** Home keeps a short selection. Full filters remain on Movies and TV Shows. */
-    fun home(catalog: Catalog, titles: List<Title>, watch: Map<String, WatchEntry>): List<BrowseRow> {
+    fun home(catalog: Catalog, titles: List<Title>, watch: Map<String, WatchEntry>, personal: Personal = Personal(),
+             discovery: List<Title> = personal.discover(titles, watch, System.currentTimeMillis() / 86400000L)): List<BrowseRow> {
         val rows = build(titles, watch, perRow = 40)
         val result = mutableListOf<BrowseRow>()
         val seen = mutableSetOf<String>()
@@ -26,19 +27,35 @@ object LibraryRows {
             row.titles.mapTo(seen) { it.info.key }
         }
         rows.find { it.key == "continue" }?.let { include(it.copy(titles = it.titles.take(20))) }
+        personal.shelves(titles, watch).forEach(::include)
         val recent = rows.find { it.key == "recent" }
         val fresh = recent?.titles.orEmpty().filterNot { it.info.key in seen }
         val seeds = watch.entries.asSequence().filter { it.value.resumable || it.value.finished }
             .sortedByDescending { it.value.updatedAt }.mapNotNull { catalog.titleOf(it.key) }
             .distinctBy { it.info.key }.take(3).toList()
-        val picks = seeds.flatMap { catalog.similarTo(it, 40) }
-            .distinctBy { it.info.key }.filter { LibraryQuery.state(it, watch) == WatchFilter.UNWATCHED }
+        val picks = if (seeds.isEmpty() && personal.keys("rating/").isEmpty()) emptyList() else
+            discovery
+            .distinctBy { it.info.key }.filter { LibraryQuery.state(it, watch) == WatchFilter.UNWATCHED && personal["rating/${it.info.key}"] == null }
         // Reserve space for discovery even in small libraries, keeping the newest titles first.
         val latest = fresh.take(if (picks.isEmpty()) 10 else minOf(10, maxOf(1, fresh.size / 2)))
         if (recent != null && latest.isNotEmpty()) include(recent.copy(titles = latest))
         val recommendations = picks.filterNot { it.info.key in seen }.take(10)
         if (recommendations.isNotEmpty()) {
             include(BrowseRow("picks", "Picked for you", recommendations, LibraryFilter(), canExpand = false))
+        }
+        val day = System.currentTimeMillis() / 86400000L
+        if (titles.none { it is Title.Film && LibraryQuery.state(it, watch) == WatchFilter.UNWATCHED &&
+                personal["rating/${it.info.key}"] == null && personal["list/Hidden/${it.info.key}"] == null }) {
+            val again = discovery.filter { LibraryQuery.state(it, watch) == WatchFilter.WATCHED ||
+                personal["rating/${it.info.key}"] != null }.take(12)
+            if (again.isNotEmpty()) include(BrowseRow("again", "Worth watching again", again, LibraryFilter(), false))
+            val themes = titles.filter { personal["list/Hidden/" + it.info.key] == null }
+                .flatMap { t -> (t.info.directors.map { it.name } + t.info.genres).map { it to t } }
+                .groupBy({ it.first }, { it.second }).filterValues { it.size >= 2 }.entries.sortedBy { it.key }
+            if (themes.isNotEmpty()) {
+                val theme = themes[(day % themes.size).toInt()]
+                include(BrowseRow("rediscover", "Rediscover · " + theme.key, theme.value.distinctBy { it.info.key }, LibraryFilter(), false))
+            }
         }
         val groups = mutableSetOf<String>()
         val decades = listOf(Decade.D2000, Decade.D2010, Decade.D1990, Decade.D2020, Decade.EARLIER)
@@ -47,7 +64,7 @@ object LibraryRows {
         for (row in collections) {
             val group = if (row.key.startsWith("decade:")) row.key else row.key.substringBefore(':')
             if (group in groups) continue
-            val unique = row.titles.filterNot { it.info.key in seen }.take(8)
+            val unique = row.titles.filterNot { it.info.key in seen || personal["list/Hidden/${it.info.key}"] != null }.take(8)
             if (unique.size < MIN_FOR_ROW) continue
             include(row.copy(titles = unique, title = if (group == "actor") "Starring ${row.title}" else row.title))
             groups.add(group)

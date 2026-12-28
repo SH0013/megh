@@ -35,7 +35,9 @@ import androidx.compose.ui.unit.dp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import dev.megh.core.auth.LinkPoll
-import dev.megh.core.auth.RelayException
+import dev.megh.core.auth.DirectLink
+import android.net.ConnectivityManager
+import java.net.Inet4Address
 import dev.megh.tv.BuildConfig
 import dev.megh.tv.auth.OAuthClients
 import dev.megh.tv.auth.SecureTokenStore
@@ -50,12 +52,7 @@ import dev.megh.tv.ui.theme.applyMeghTheme
 import okhttp3.OkHttpClient
 import java.util.concurrent.Executors
 
-/**
- * "Add account" without a phone app. The TV shows a short code; the person
- * enters it on Megh's sign-in page on any phone or computer (or scans the QR
- * code, which fills it in), signs in with Google, and the whole Drive shows
- * up here. See [dev.megh.core.auth.LinkSignIn].
- */
+/** Direct sign-in from a browser on the same home network. */
 class SignInActivity : ComponentActivity() {
 
     private sealed interface UiState {
@@ -72,6 +69,7 @@ class SignInActivity : ComponentActivity() {
 
     @Volatile
     private var running = true
+    @Volatile private var direct: DirectLink? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -89,18 +87,20 @@ class SignInActivity : ComponentActivity() {
     private fun signIn() {
         val signIn = OAuthClients.linkSignIn(OkHttpClient())
         try {
-            val session = signIn.start()
-            val qr = qrBitmap("${BuildConfig.LINK_URL}#c=${session.code}")
-            main.post { state = UiState.Ready(session.displayCode, qr) }
-            val expiresAt = System.currentTimeMillis() + CODE_LIFETIME_MS
+            val cm = getSystemService(ConnectivityManager::class.java)
+            val address = cm?.activeNetwork?.let { cm.getLinkProperties(it) }?.linkAddresses
+                ?.map { it.address }?.filterIsInstance<Inet4Address>()?.firstOrNull { it.isSiteLocalAddress }
+                ?: return stop("Connect to your home network", "Use the same Wi-Fi as your phone and try again.")
+            val link = DirectLink(address, signIn, BuildConfig.LINK_URL)
+            direct = link
+            if (!running) return
+            val qr = qrBitmap(link.qrUrl)
+            main.post { if (running) state = UiState.Ready(link.laptopCode ?: link.browserAddress, qr) }
+            val expiresAt = android.os.SystemClock.elapsedRealtime() + CODE_LIFETIME_MS
             while (running) {
-                Thread.sleep(POLL_MS)
-                if (System.currentTimeMillis() > expiresAt) return stop("This code expired", "Start again for a new one.")
-                val result = try {
-                    signIn.poll(session)
-                } catch (_: RelayException) {
-                    continue // A dropped poll is retried; only the code's lifetime ends the wait.
-                }
+                if (android.os.SystemClock.elapsedRealtime() > expiresAt) return stop("This link expired", "Start again for a fresh QR code.")
+                val result = link.poll()
+                if (!running) return
                 when (result) {
                     LinkPoll.Pending -> Unit
                     LinkPoll.NoDriveAccess -> return stop(
@@ -120,7 +120,9 @@ class SignInActivity : ComponentActivity() {
             }
         } catch (_: InterruptedException) {
         } catch (_: Exception) {
-            stop("Couldn't finish signing in", "Check this TV's internet connection and start again.")
+            if (running) stop("Could not finish sign-in", "Check the TV connection and start again with a new QR code.")
+        } finally {
+            direct?.close()
         }
     }
 
@@ -130,11 +132,12 @@ class SignInActivity : ComponentActivity() {
 
     private companion object {
         const val CODE_LIFETIME_MS = 10 * 60 * 1000L
-        const val POLL_MS = 3000L
+
     }
 
     override fun onDestroy() {
         running = false
+        direct?.close()
         main.removeCallbacksAndMessages(null)
         io.shutdownNow()
         super.onDestroy()
@@ -175,43 +178,27 @@ class SignInActivity : ComponentActivity() {
                 Spacer(Modifier.height(24.dp))
                 Text("Sign in with Google", style = MaterialTheme.typography.displaySmall)
                 Spacer(Modifier.height(20.dp))
-                Step("1", "On your phone or computer, go to")
-                Text(
-                    BuildConfig.LINK_URL.removePrefix("https://"),
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MeghColors.Text,
-                    modifier = Modifier.padding(start = 36.dp, bottom = 8.dp),
-                )
-                Step("2", "Enter this code")
-                Text(
-                    s.code,
-                    style = MaterialTheme.typography.displaySmall,
-                    modifier = Modifier.padding(start = 36.dp, bottom = 8.dp),
-                )
-                Step("3", "Choose your account and allow access")
-                Spacer(Modifier.height(24.dp))
-                Text(
-                    "Megh shows the videos and photos in your Drive, and never changes anything in it.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MeghColors.TextMuted,
-                )
+                Text("Use the same Wi-Fi as this TV.", style = MaterialTheme.typography.bodyLarge)
+                Spacer(Modifier.height(16.dp))
+                if (s.code.startsWith("http://")) {
+                    Text("On a laptop, open", style = MaterialTheme.typography.bodyMedium)
+                    Text(s.code, style = MaterialTheme.typography.titleMedium)
+                } else {
+                    Text("On a laptop, open " + BuildConfig.LINK_URL.removePrefix("https://"),
+                        style = MaterialTheme.typography.titleMedium)
+                    Spacer(Modifier.height(8.dp))
+                    Text(s.code.chunked(if (s.code.length == 10) 5 else 4).joinToString(" "),
+                        style = MaterialTheme.typography.displaySmall, color = MeghColors.Text)
+                }
+                Spacer(Modifier.height(18.dp))
+                Text("Choose your Google account, allow Drive access, then select Send to TV.",
+                    style = MaterialTheme.typography.bodyMedium, color = MeghColors.TextSecondary)
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 QrCode(s.qr, "QR code that opens the Google sign-in page")
                 Spacer(Modifier.height(12.dp))
-                Text("Or scan to open the page", style = MaterialTheme.typography.bodySmall, color = MeghColors.TextMuted)
+                Text("Scan with your phone \u00b7 10 minutes", style = MaterialTheme.typography.bodySmall, color = MeghColors.TextMuted)
             }
-        }
-    }
-
-    @Composable
-    private fun Step(number: String, text: String) {
-        Row(Modifier.padding(vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(24.dp).clip(MeghShapes.Circle).background(MeghColors.Brand), contentAlignment = Alignment.Center) {
-                Text(number, style = MaterialTheme.typography.labelMedium, color = Color.White)
-            }
-            Spacer(Modifier.width(12.dp))
-            Text(text, style = MaterialTheme.typography.bodyMedium)
         }
     }
 }

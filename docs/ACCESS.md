@@ -11,24 +11,21 @@ account can sign in, up to **100 people over the project's lifetime** (counted
 by Google, never reset), each seeing a "Google hasn't verified this app"
 notice. There's no list to maintain.
 
-They install Megh on the TV, open it, and follow the code or QR code to
-**sh0013.github.io/megh/link** on a phone or computer, choosing **Continue** on
-the unverified notice.
+With Megh Preview, connect to the same trusted network as the TV. Scan the QR
+code on a phone or enter the TV code at [Megh Link](https://sh0013.github.io/megh/link)
+on a computer. After approving access in Google, choose **Send to TV**.
 
-**How the sign-in reaches the TV:** the page sends you to Google, which returns
-a one-time code to the page. The page encrypts it to a key only that TV holds
-and leaves it on the public relay [ntfy.sh](https://ntfy.sh); the TV collects
-it and exchanges it with Google itself. The relay sees only the TV's public key
-and ciphertext. The protocol is in code, with tests: `core/.../LinkSignIn.kt`,
-`LinkCrypto.kt` and `site/link.html`.
+The browser encrypts Google's one-time authorization code for the TV and sends
+it directly over the local network. The TV exchanges it with Google using its
+PKCE verifier. Older builds with eight-character codes still use the ntfy.sh
+relay. See [Direct sign-in](MEGH-PREVIEW.md#direct-sign-in) for details.
 
 **Why not Google's own TV sign-in (google.com/device):** it only grants
 per-file access (`drive.file`), and choosing a folder there doesn't share
 what's inside it. That can't show a library.
 
 **Second permission, `drive.appdata`:** Megh's own hidden folder in each
-account's Drive, holding one file of watch history so every TV picks up where
-you left off. Accounts signed in before it was added sync once signed in again.
+account's Drive, holding per-account watch history. An optional primary Drive also holds combined history backups, synced lists, folder settings and imported ratings. Accounts signed in before it was added sync once signed in again.
 
 ### Sharing builds
 

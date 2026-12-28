@@ -49,6 +49,32 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val store = SecureTokenStore(app)
     private val repository = LibraryRepository(app)
     private val http = OkHttpClient()
+    fun drive(email: String) = DriveClient(http, TvTokenProvider(store, OAuthClients.refresher(http), email))
+    val personal by lazy {
+        dev.megh.tv.library.PersonalStore(getApplication(), viewModelScope, ::drive, { accounts.value.orEmpty() }, ::refreshWatching)
+    }
+    fun lastLibrarySync(email: String) = prefs.getLong("library:$email", 0)
+    val feedback = MutableStateFlow("")
+    fun refreshTitle(title: dev.megh.core.media.Title) {
+        viewModelScope.launch {
+            try {
+                val fresh = withContext(Dispatchers.IO) { tmdb.details(title.info.kind, title.info.id) }
+                metadataWrites.withLock {
+                    for ((email, meta) in metadata.toMap()) {
+                        if (fresh.key !in meta.titles) continue
+                        val next = meta.copy(titles = meta.titles + (fresh.key to fresh))
+                        withContext(Dispatchers.IO) { MetadataStore(getApplication(), email).save(next) }
+                        metadata[email] = next
+                    }
+                }
+                recompute()
+                feedback.value = "Updated " + fresh.title
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                feedback.value = "Could not refresh this title"
+            }
+        }
+    }
 
     /** One TMDb client for matching, "Wrong match?" search and details (callers check TMDB_TOKEN first). */
     private val tmdb by lazy { TmdbClient(http, BuildConfig.TMDB_TOKEN) }
@@ -94,6 +120,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val loading = HashSet<String>()
     private val errors = LinkedHashMap<String, AccessError>()
     private var combined: LibrarySnapshot? = null
+    private var combinedParts = emptyMap<String, LibrarySnapshot>()
 
     private var loadJob: Job? = null
 
@@ -164,14 +191,48 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Shows one account, or [ALL]. */
     fun select(view: String) {
+        if (view == _view.value && snapshots.isNotEmpty()) return
         prefs.edit().putString(KEY_SELECTED, view).apply()
         open(view)
     }
 
-    fun retry() = open(_view.value)
+    fun retry() {
+        val emails = inView()
+        if (emails.isEmpty() || emails.any { it !in snapshots }) return open(_view.value)
+        if (loadJob?.isActive == true) {
+            feedback.value = "Library update in progress"
+            return
+        }
+        errors.clear()
+        loading += emails
+        _library.value = _library.value.copy(loading = true, error = null)
+        loadJob = viewModelScope.launch {
+            emails.forEach { email ->
+                launch { load(email, TvTokenProvider(store, OAuthClients.refresher(http), email), quietly = true) }
+            }
+        }
+    }
+
+    fun refreshSource(email: String) {
+        if (email in inView()) retry() else {
+            syncWatchHistory(email)
+            feedback.value = "Select this Drive to refresh its library"
+        }
+    }
 
     fun remove(email: String) {
         viewModelScope.launch {
+            loadJob?.cancel()
+            val (exclusive, folders) = withContext(Dispatchers.IO) {
+                val own = MetadataStore(getApplication(), email).load().files.values.mapNotNull { it?.titleKey }.toSet()
+                val shared = _accounts.value.orEmpty().filterNot { it == email }.flatMap { other ->
+                    MetadataStore(getApplication(), other).load().files.values.mapNotNull { it?.titleKey }
+                }.toSet()
+                val remainingFolders = _accounts.value.orEmpty().filterNot { it == email }
+                    .flatMap { repository.load(it)?.folderNames.orEmpty().keys }.toSet()
+                (own - shared) to (repository.load(email)?.folderNames.orEmpty().keys - remainingFolders)
+            }
+            personal.remove(email, exclusive, folders)
             withContext(Dispatchers.IO) {
                 repository.delete(email)
                 WatchHistory(getApplication(), email).delete()
@@ -194,6 +255,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         loading.clear()
         errors.clear()
         combined = null
+        combinedParts = emptyMap()
         _catalog.value = Catalog()
         _tree.value = null
         _files.value = emptyList()
@@ -231,6 +293,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 WatchSyncer.sync(getApplication(), email, DriveClient(http, TvTokenProvider(store, OAuthClients.refresher(http), email)))
             }
             if (result == WatchSyncer.Result.SYNCED) refreshWatching()
+            personal.sync()
         }
     }
 
@@ -256,7 +319,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 if (!unchanged) repository.save(email, fresh)
                 fresh to unchanged
             }
-            loading -= email
+            prefs.edit().putLong("library:$email", System.currentTimeMillis()).apply()
             if (unchanged) {
                 // Drive hasn't changed since last time (the usual case): only
                 // the thumbnail links are new, and they go straight to the
@@ -270,12 +333,16 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 recompute()
             }
             match(email, fresh, metadataStore)
+            loading -= email
+            _library.value = _library.value.copy(loading = loading.isNotEmpty())
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             android.util.Log.w("Megh", "library load failed for one account", e)
             loading -= email
             // A failed background refresh keeps the library on screen without a warning.
-            if (!quietly) errors[email] = AccessError.from(e)
+            val reason = AccessError.from(e)
+            if (reason == AccessError.RECONNECT) snapshots.remove(email)
+            if (!quietly || reason == AccessError.RECONNECT) errors[email] = reason
             recompute()
         }
     }
@@ -304,18 +371,33 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
         val parts = inView().mapNotNull { email -> snapshots[email]?.let { email to it } }.toMap()
         val error = errors.values.firstOrNull()
         if (parts.isEmpty()) {
+            combined = null
+            combinedParts = emptyMap()
+            _catalog.value = Catalog()
+            _tree.value = null
+            _files.value = emptyList()
             _library.value = LibraryState(loading = loading.isNotEmpty(), error = error)
             return
         }
-        val meta = metadata.values.fold(Metadata(version = Metadata.VERSION)) { acc, m -> acc + m }
-        val merged = withContext(Dispatchers.Default) { LibrarySnapshot.combine(parts) }
-        val changed = withContext(Dispatchers.Default) { !merged.sameApartFromThumbnails(combined) }
-        combined = merged
-        _library.value = withContext(Dispatchers.Default) { LibraryRepository.stateFrom(merged, loading = loading.isNotEmpty(), error = error) }
-        _catalog.value = withContext(Dispatchers.Default) { Catalog.build(merged, meta) }
-        if (changed) {
+        // Title updates don't change Drive files. Reuse the merged snapshot, folders and rows.
+        val cached = combined?.takeIf { parts.size == combinedParts.size &&
+            parts.all { (email, snapshot) -> combinedParts[email] === snapshot } }
+        val currentMetadata = parts.keys.mapNotNull { metadata[it] }
+        val merged = cached ?: withContext(Dispatchers.Default) { LibrarySnapshot.combine(parts) }
+        val catalog = withContext(Dispatchers.Default) {
+            val meta = currentMetadata.reduceOrNull { a, b -> a + b } ?: Metadata(version = Metadata.VERSION)
+            Catalog.build(merged, meta)
+        }
+        val rows = if (cached != null) _library.value else withContext(Dispatchers.Default) {
+            LibraryRepository.stateFrom(merged, loading = false, error = error)
+        }
+        _catalog.value = catalog
+        _library.value = rows.copy(loading = loading.isNotEmpty(), error = error)
+        if (cached == null) {
             _files.value = merged.files
             _tree.value = withContext(Dispatchers.Default) { FolderTree(merged) }
+            combined = merged
+            combinedParts = parts
         }
     }
 
@@ -428,6 +510,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
     suspend fun rematch(files: List<DriveFile>, kind: TitleKind, choice: SearchResult?): Boolean =
         viewModelScope.async {
             if (files.isEmpty()) return@async false
+            val previous = files.mapNotNull { _catalog.value.titleOf(it)?.info?.key }.distinct()
             val accounts = files.groupBy { it.account ?: _email.value }
             val info = choice?.let { hit ->
                 val existing = _catalog.value.title(TitleInfo.keyOf(kind, hit.id))?.info
@@ -450,6 +533,9 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
                 }
             }
             recompute()
+            if (info != null) for (key in previous) {
+                personal.edit { it.transfer(key, info.key, _catalog.value.title(key) != null) }
+            }
             info == null || files.all { _catalog.value.titleOf(it)?.info?.key == info.key }
         }.await()
 

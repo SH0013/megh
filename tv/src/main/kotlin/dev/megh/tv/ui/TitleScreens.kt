@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -153,7 +154,7 @@ fun TitleDetailsScreen(
             Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
                 // The first screen: everything about the film, at the bottom left, over the artwork.
                 // When there's more below, its heading peeks in at the foot, so it's plain there's more.
-                val more = info.cast.isNotEmpty() || similar.isNotEmpty()
+                val more = info.id > 0 || info.cast.isNotEmpty() || similar.isNotEmpty()
                 Column(
                     // The words keep to the left half; the row of buttons may run wider.
                     Modifier.height(if (more) screen - PeekHeight else screen).padding(start = DetailsMargin, bottom = if (more) 20.dp else 40.dp).fillMaxWidth(),
@@ -161,7 +162,7 @@ fun TitleDetailsScreen(
                 ) {
                     // Where the logo is: once it has gone under the pinned header's band, the header takes over.
                     Column(Modifier.fillMaxWidth(0.48f).onGloballyPositioned { logoBottom = it.positionInRoot().y + it.size.height.coerceAtMost(logoPx) }) {
-                        DetailsHeading(title, images, VideoBadges.of(file, includeAudio = false))
+                        DetailsHeading(title, images, VideoBadges.of(file, includeAudio = false) + listOfNotNull(VideoBadges.codec(file)))
                     }
                     Spacer(Modifier.height(24.dp))
                     // Back on the buttons (Up from the cast): the whole first screen again, not the row peeking under the header.
@@ -178,10 +179,21 @@ fun TitleDetailsScreen(
                     // The same row as More like this: the focused face slides to the start, never off the edge.
                     CardRow(Modifier.focusProperties { onEnter = { firstPerson.requestFocus() } }.focusGroup(), spacing = 18.dp) {
                         items(info.cast.take(8).withIndex().toList()) { (i, name) ->
-                            PersonCard(name, TmdbImages.profile(info.castPhoto(i)), images, if (i == 0) Modifier.focusRequester(firstPerson) else Modifier) { onOpenPerson(name) }
+                            PersonCard(name, TmdbImages.profile(info.castPhoto(i)), images, if (i == 0) Modifier.focusRequester(firstPerson) else Modifier, info.characters.getOrNull(i)) { onOpenPerson(name) }
                         }
                     }
                 }
+                if (info.crew.isNotEmpty()) {
+                    SectionHeading("Behind the camera")
+                    CardRow(spacing = 18.dp) {
+                        items(info.crew) { person ->
+                            PersonCard(person.name, TmdbImages.profile(person.photo), images, Modifier, person.job) {
+                                onOpenPerson(person.name)
+                            }
+                        }
+                    }
+                }
+                FilmDiscovery(film, file, images, onOpenTitle, onPlay)
                 if (similar.isNotEmpty()) {
                     SectionHeading("More like this")
                     // The same cards as every row.
@@ -268,7 +280,12 @@ private fun DetailsHeading(title: Title, images: ImageLoader?, formats: List<Str
     TitleArt(info.displayTitle, TmdbImages.logo(info.logoPath), images, Modifier.fillMaxWidth(0.75f), height = 80.dp, style = MaterialTheme.typography.headlineMedium)
     Spacer(Modifier.height(16.dp))
     // The rating is a judgement, not a fact like the year: it sits with the chips, not in the line.
-    val badges = listOfNotNull(info.rating?.takeIf { it > 0 }?.let { "★ " + String.format(java.util.Locale.US, "%.1f", it) }) + formats
+    val preferences = currentPreferences()
+    val badges = listOfNotNull(
+        info.rating?.takeIf { it > 0 }?.let { "TMDB ★ " + String.format(java.util.Locale.US, "%.1f", it) },
+        preferences["rating/" + info.key]?.let { "My ★ $it/5" },
+        preferences["list/Watchlist/" + info.key]?.takeIf { it == "New episodes" }
+    ) + formats
     val meta = listOfNotNull(
         info.year?.toString(),
         when (title) {
@@ -283,7 +300,17 @@ private fun DetailsHeading(title: Title, images: ImageLoader?, formats: List<Str
     )
     if (badges.isNotEmpty()) {
         Spacer(Modifier.height(10.dp))
-        Badges(badges)
+        if (badges.sumOf { it.length + 3 } > 48) {
+            Badges(badges.take(2))
+            Spacer(Modifier.height(4.dp))
+            Badges(badges.drop(2))
+        } else Badges(badges)
+    }
+    if (info.directors.isNotEmpty()) {
+        Spacer(Modifier.height(6.dp))
+        val names = info.directors.map { it.name }
+        val by = names.joinToString().takeIf { it.length < 39 } ?: (names.first() + " + " + names.lastIndex)
+        Text("Directed by $by", style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
     if (info.overview.isNotEmpty()) {
         Spacer(Modifier.height(12.dp))
@@ -302,13 +329,15 @@ private fun SectionHeading(text: String) {
  * under it. A white ring in focus. Without a portrait, their initials on grey.
  */
 @Composable
-private fun PersonCard(name: String, photo: String?, images: ImageLoader?, modifier: Modifier, onClick: () -> Unit) {
+private fun PersonCard(name: String, photo: String?, images: ImageLoader?, modifier: Modifier, role: String? = null, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
     val circle = androidx.compose.foundation.shape.CircleShape
+    val self = remember { FocusRequester() }
+    val origin = LocalReturnFocus.current
     Column(Modifier.width(PortraitSize + 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Surface(
-            onClick = onClick,
-            modifier = modifier.size(PortraitSize).onFocusChanged { focused = it.isFocused },
+            onClick = { origin.lastClicked = self; onClick() },
+            modifier = modifier.focusRequester(self).size(PortraitSize).onFocusChanged { focused = it.isFocused },
             shape = ClickableSurfaceDefaults.shape(circle),
             scale = ClickableSurfaceDefaults.scale(focusedScale = 1.08f),
             // The ring is the Surface's own, so it grows with the photo, and it stands a few dp
@@ -337,6 +366,9 @@ private fun PersonCard(name: String, photo: String?, images: ImageLoader?, modif
             color = if (focused) Color.White else MeghColors.TextSecondary,
             maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
+        if (!role.isNullOrBlank()) Text(role, style = MaterialTheme.typography.bodySmall,
+            color = MeghColors.TextMuted, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
 }
 
@@ -430,8 +462,17 @@ private fun SeriesPage(series: Title.Series, images: ImageLoader?, watch: Map<St
         series.show.episodes.firstNotNullOfOrNull { e -> e.files.firstOrNull { it.id == chosenFileId }?.let { e to it } }
     }
     // What Resume / Play plays: the picked file, else where the show was left (see Watch.upNext).
-    val up = remember(series, watch, chosen) {
+    val preferences = currentPreferences()
+    val restored = preferences["list/Watchlist/" + info.key] == "New episodes"
+    fun fileFor(ep: Episode) = chosen?.takeIf { it.first == ep }?.second
+        ?: ep.files.filter { it.id in watch }.maxByOrNull { watch[it.id]!!.updatedAt } ?: ep.best
+    val firstUnwatched = series.show.episodes.firstOrNull { !it.isSpecial && watch[fileFor(it).id]?.finished != true }
+    val up = remember(series, watch, chosen, restored) {
         chosen?.let { (e, f) -> dev.megh.core.media.Watch.UpNext(e, f, watch[f.id]?.takeIf { it.resumable }?.positionMs ?: 0) }
+            ?: firstUnwatched?.takeIf { restored }?.let { ep ->
+                val copy = fileFor(ep)
+                dev.megh.core.media.Watch.UpNext(ep, copy, watch[copy.id]?.takeIf { it.resumable }?.positionMs ?: 0)
+            }
             ?: dev.megh.core.media.Watch.upNext(series.show, watch)
     }
     val nextUp = up.episode
@@ -448,7 +489,10 @@ private fun SeriesPage(series: Title.Series, images: ImageLoader?, watch: Map<St
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
     val focusOn = remember { FocusRequester() }
     // The next episode in this season (or its first), scrolled to and focused.
-    val target = if (nextUp.season == season) nextUp else episodes.firstOrNull()
+    val positions = remember(info.key) { mutableMapOf<Int, Int>() }
+    val target = remember(season, seasonSelection, episodes, nextUp) {
+        episodes.firstOrNull { it.episode == positions[season] } ?: if (nextUp.season == season) nextUp else episodes.firstOrNull()
+    }
 
     Box(Modifier.fillMaxSize().background(MeghColors.Night)) {
         // The same full-screen artwork as a film's page, darker: the episodes sit over it.
@@ -471,6 +515,7 @@ private fun SeriesPage(series: Title.Series, images: ImageLoader?, watch: Map<St
                     TimeLeft(entry.progress, (entry.durationMs - entry.positionMs).coerceAtLeast(0))
                     Spacer(Modifier.height(14.dp))
                 }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MeghButton(
                     onClick = { returnFocus.lastClicked = playButton; onPlay(up.file, up.positionMs) },
                     modifier = Modifier.focusRequester(playButton).onFocusChanged { if (it.isFocused) PlayWarmup.warm(context, up.file) },
@@ -480,6 +525,17 @@ private fun SeriesPage(series: Title.Series, images: ImageLoader?, watch: Map<St
                         if (up.positionMs > 0) "Resume ${up.episode.label}" else "Play ${up.episode.label}",
                         leading = R.drawable.ic_play, iconSize = 18.dp,
                     )
+                }
+                val openMenu = LocalCardOpener.current
+                MeghButton({
+                    if (openMenu != null) openMenu(CardTarget(info.displayTitle, series.files, series)) else onWrongMatch()
+                }) { IconText("More", leading = R.drawable.ic_more) }
+                if (firstUnwatched != null && firstUnwatched != nextUp) {
+                    MeghButton({
+                        val copy = fileFor(firstUnwatched)
+                        onPlay(copy, watch[copy.id]?.takeIf { it.resumable }?.positionMs ?: 0)
+                    }) { Text("First unwatched") }
+                }
                 }
             }
             Spacer(Modifier.height(if (browsingEpisodes) 4.dp else 14.dp))
@@ -497,15 +553,15 @@ private fun SeriesPage(series: Title.Series, images: ImageLoader?, watch: Map<St
                         onClick = { season = s; seasonSelection++ },
                         modifier = if (s == season) Modifier.focusRequester(selectedSeason) else Modifier,
                         variant = if (s == season) ButtonVariant.Primary else ButtonVariant.Secondary,
-                    ) { IconText(label) }
+                    ) {
+                        val group = seasons[s].orEmpty()
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            IconText(label)
+                            Text("${group.count { watch[fileFor(it).id]?.finished == true }}/${group.size}")
+                        }
+                    }
                 }
-                item {
-                    // Watched, folder and "Wrong match?" behind More, as on a film's page.
-                    val openMenu = LocalCardOpener.current
-                    MeghButton(onClick = {
-                        if (openMenu != null) openMenu(CardTarget(info.displayTitle, series.show.episodes.flatMap { it.files }, series)) else onWrongMatch()
-                    }) { IconText("More", leading = R.drawable.ic_more) }
-                }
+
             }
             Spacer(Modifier.height(10.dp))
             LazyColumn(
@@ -516,14 +572,15 @@ private fun SeriesPage(series: Title.Series, images: ImageLoader?, watch: Map<St
                     .onFocusChanged { browsingEpisodes = it.hasFocus }.focusGroup(),
             ) {
                 items(episodes, key = { "${it.season}:${it.episode}:${it.best.id}" }) { episode ->
-                    val file = chosen?.takeIf { it.first == episode }?.second ?: episode.best
+                    val file = fileFor(episode)
                     val entry = watch[file.id]
                     EpisodeRow(
                         episode, images,
                         progress = entry?.takeIf { it.resumable }?.progress,
                         watched = entry?.finished == true,
                         onClick = { onPlay(file, entry?.takeIf { it.resumable }?.positionMs ?: 0) },
-                        modifier = if (episode == target) Modifier.focusRequester(focusOn) else Modifier,
+                        modifier = (if (episode == target) Modifier.focusRequester(focusOn) else Modifier)
+                            .onFocusChanged { if (it.isFocused) positions[season] = episode.episode },
                     )
                 }
             }
@@ -721,6 +778,111 @@ fun WrongMatchScreen(
         if (!editing && results != null) {
             androidx.compose.runtime.withFrameNanos { }
             runCatching { (if (results.isNullOrEmpty()) edit else first).requestFocus() }
+        }
+    }
+}
+
+
+@Composable
+private fun FilmDiscovery(
+    film: Title.Film, file: DriveFile, images: ImageLoader?,
+    open: (Title) -> Unit, play: (DriveFile, Long) -> Unit,
+) {
+    val catalog = LocalLibrary.current?.catalog?.collectAsState()?.value ?: dev.megh.core.media.Catalog()
+    val preferences = currentPreferences()
+    val info = film.info
+    val others = remember(catalog, info, preferences) {
+        catalog.movies.filter { it.info.key != info.key && preferences["list/Hidden/" + it.info.key] == null }
+    }
+    val extras = catalog.extras[info.key].orEmpty()
+    var link by remember(info.key) { mutableStateOf<Pair<String, String>?>(null) }
+    val story = when (info.id) {
+        157336 -> "DNEG and physicist Kip Thorne simulated a black hole before one was photographed. · DNEG" to
+            "https://www.dneg.com/news/new-black-hole-imagery"
+        579974 -> "Prem Rakshith tried about 100 variations for the Naatu Naatu dance. · The Indian Express" to
+            "https://indianexpress.com/article/entertainment/telugu/naatu-naatu-choreographer-prem-rakshith-more-than-100-hook-steps-tried-before-moves-finalised-8380278/"
+        else -> null
+    }
+    val facts = remember(others, info) {
+        buildList {
+            for (director in info.directors) {
+                val count = others.count { m -> m.info.directors.any { it.id == director.id && director.id > 0 } }
+                if (count > 0) add("${director.name} directed $count other " + if (count == 1) "film in your library." else "films in your library.")
+            }
+            val usd = java.text.NumberFormat.getCurrencyInstance(java.util.Locale.US).apply { maximumFractionDigits = 0 }
+            info.budget?.takeIf { it > 0 }?.let { add("Production budget · ${usd.format(it)} · TMDB") }
+            info.revenue?.takeIf { it > 0 }?.let { add("Box office · ${usd.format(it)} · TMDB") }
+            info.releaseDate?.let { add("Release date · $it · TMDB") }
+        }
+    }
+    if (facts.isNotEmpty() || story != null) {
+        SectionHeading("Did you know?")
+        CardRow {
+            if (story != null) item {
+                MeghButton({ link = "Production story" to story.second }) {
+                    Text(story.first, modifier = Modifier.width(400.dp), maxLines = 2, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            items(facts) { fact -> MeghButton({ link = "TMDB" to "https://www.themoviedb.org/movie/${info.id}" }) { Text(fact) } }
+        }
+    }
+    val groups = remember(others, info) {
+        buildList {
+            info.franchise?.let { series ->
+                val titles = (others.filter { it.info.franchise?.id == series.id } + film.movie)
+                    .sortedBy { it.info.releaseDate ?: it.info.year?.toString() ?: "9999" }
+                if (titles.size > 1) add(series.name to titles)
+            }
+            info.directors.forEach { director ->
+                val titles = others.filter { m -> m.info.directors.any { it.id == director.id && director.id > 0 } }
+                if (titles.isNotEmpty()) add("More by " + director.name to titles)
+            }
+        }
+    }
+    groups.forEach { (label, movies) ->
+        SectionHeading(label)
+        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+            val width = rowCardWidth(maxWidth)
+            CardRow {
+                items(movies, key = { it.info.key }) { movie ->
+                    val title = Title.Film(movie)
+                    TitleCard(title, images, { open(title) }, width)
+                }
+            }
+        }
+    }
+    if (extras.isNotEmpty()) {
+        SectionHeading("Extras")
+        CardRow {
+            items(extras) { extra ->
+                MeghButton({ play(extra, 0) }) { Text(MediaLabels.title(extra), maxLines = 1) }
+            }
+        }
+    }
+    SectionHeading("Explore further")
+    CardRow {
+        info.featurette?.let { key ->
+            item { MeghButton({ link = "Official featurette · YouTube" to "https://www.youtube.com/watch?v=$key" }) { Text("Behind the scenes") } }
+        }
+        item { MeghButton({ link = "TMDB" to "https://www.themoviedb.org/movie/${info.id}" }) { Text("TMDB") } }
+        item { MeghButton({ link = "Letterboxd" to "https://letterboxd.com/tmdb/${info.id}" }) { Text("Letterboxd") } }
+        item { MeghButton({ link = "Selected file" to "" }) { Text("File details") } }
+    }
+    link?.let { (label, url) ->
+        androidx.compose.ui.window.Dialog(onDismissRequest = { link = null }) {
+            Column(Modifier.background(MeghColors.Surface, MeghShapes.Surface).padding(24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(label, style = MaterialTheme.typography.titleLarge)
+                if (url.isNotEmpty()) {
+                    QrCode(remember(url) { qrBitmap(url) }, label, 210.dp)
+                    Text(android.net.Uri.parse(url).host.orEmpty())
+                } else {
+                    Text(file.name, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    Text((VideoBadges.of(file) + listOfNotNull(VideoBadges.codec(file),
+                        file.sizeBytes?.let(MediaLabels::bytes))).distinct().joinToString(" · "))
+                }
+                MeghButton({ link = null }) { Text("Close") }
+            }
         }
     }
 }

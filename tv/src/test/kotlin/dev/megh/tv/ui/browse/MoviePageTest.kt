@@ -41,6 +41,76 @@ class MoviePageTest {
         compose.waitForIdle()
     }
 
+    @Test fun backFromDirectorRestoresThePortraitInsteadOfTheUnderlyingMovieCard() {
+        val origin = dev.megh.tv.ui.ReturnFocus()
+        val info = film.info.copy(crew = listOf(dev.megh.core.tmdb.Credit("A Director", "Director", 77)))
+        compose.setContent {
+            MeghTheme {
+                androidx.compose.runtime.CompositionLocalProvider(dev.megh.tv.ui.LocalReturnFocus provides origin) {
+                    TitleDetailsScreen(Title.Film(film.movie.copy(info = info)), null, emptyMap(),
+                        { _, _ -> }, { person = it }, onWrongMatch = {})
+                }
+            }
+        }
+        compose.waitForIdle()
+        press(Key.DirectionDown)
+        press(Key.DirectionDown)
+        press(Key.DirectionCenter)
+        assertEquals("A Director", person)
+        val portrait = requireNotNull(origin.lastClicked)
+        press(Key.DirectionDown)
+        compose.runOnIdle { portrait.requestFocus() }
+        person = null
+        press(Key.DirectionCenter)
+        assertEquals("A Director", person)
+    }
+
+    @Test fun remoteDownReachesSaveAfterNamingCollection() {
+        var saved = ""
+        // The focused editor continuously schedules cursor animation frames.
+        compose.mainClock.autoAdvance = false
+        compose.setContent {
+            MeghTheme { dev.megh.tv.ui.CollectionEditor({}) { saved = it } }
+        }
+        compose.mainClock.advanceTimeBy(300)
+        compose.onNode(hasSetTextAction()).performTextReplacement("Weekend")
+        compose.mainClock.advanceTimeBy(100)
+        press(Key.DirectionDown)
+        compose.mainClock.advanceTimeBy(300)
+        compose.onNodeWithText("Save collection").assertIsFocused()
+        press(Key.DirectionCenter)
+        compose.mainClock.advanceTimeBy(100)
+        assertEquals("Weekend", saved)
+    }
+
+    @Test fun creditsAndCodesAreReachableWithTheRemote() {
+        val details = film.info.copy(
+            title = "Example", crew = listOf(dev.megh.core.tmdb.Credit("Test Director", "Director", 77)),
+            characters = listOf("Pilot", "Professor"), budget = 1000000L, rating = 8.4
+        )
+        compose.setContent {
+            MeghTheme {
+                TitleDetailsScreen(Title.Film(film.movie.copy(info = details)), null, emptyMap(),
+                    { _, _ -> }, { person = it }, onWrongMatch = {})
+            }
+        }
+        compose.onNodeWithText("Directed by Test Director").assertIsDisplayed()
+        compose.onNodeWithText("TMDB ★ 8.4").assertIsDisplayed()
+        compose.onNodeWithText("Play").assertIsFocused()
+        press(Key.DirectionDown)
+        compose.onNodeWithText("Pilot").assertIsDisplayed()
+        press(Key.DirectionDown)
+        press(Key.DirectionCenter)
+        assertEquals("Test Director", person)
+        press(Key.DirectionDown)
+        press(Key.DirectionDown)
+        compose.onNodeWithText("TMDB").assertIsFocused()
+        press(Key.DirectionRight)
+        compose.onNodeWithText("Letterboxd").assertIsFocused()
+        press(Key.DirectionCenter)
+        compose.onNodeWithText("letterboxd.com").assertIsDisplayed()
+    }
+
     private fun press(key: Key) {
         compose.onNode(isFocused()).performKeyInput { pressKey(key) }
         compose.waitForIdle()
@@ -107,6 +177,8 @@ class MoviePageTest {
         compose.onAllNodesWithText(name, useUnmergedTree = true).assertCountEquals(1)
         press(Key.DirectionDown) // the cast: the heading is still in view, so no header yet
         compose.onAllNodesWithText(name, useUnmergedTree = true).assertCountEquals(1)
+        press(Key.DirectionDown) // Explore further
+        compose.onNodeWithText("TMDB").assertIsFocused()
         press(Key.DirectionDown) // More like this: the heading has scrolled away
         compose.mainClock.advanceTimeBy(1_000)
         compose.waitForIdle()

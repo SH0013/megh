@@ -54,6 +54,7 @@ fun SettingsScreen(
     onLicenses: () -> Unit,
     grabFocus: Boolean,
 ) {
+    val vm = LocalLibrary.current
     var menuFor by remember { mutableStateOf<String?>(null) }
     var showSubtitles by remember { mutableStateOf(false) }
     var backFromSubtitles by remember { mutableStateOf(false) }
@@ -108,23 +109,23 @@ fun SettingsScreen(
                 )
             }
             item("audio") {
+                var chooseAudio by remember { mutableStateOf(false) }
                 var audio by remember { mutableStateOf(settings.audioLanguage) }
                 SettingRow(
                     icon = R.drawable.ic_subtitles,
                     title = "Audio language",
-                    subtitle = audio?.let { "${java.util.Locale(it).getDisplayLanguage(java.util.Locale.ENGLISH)} first, when a film has it" }
+                    subtitle = audio?.let { "${java.util.Locale.forLanguageTag(it).getDisplayLanguage(java.util.Locale.ENGLISH)} first, when a film has it" }
                         ?: "As each file has it",
-                    onClick = {
-                        val choices = AppSettings.AUDIO_LANGUAGES
-                        audio = choices[(choices.indexOf(audio) + 1) % choices.size]
-                        settings.audioLanguage = audio
-                    },
+                    onClick = { chooseAudio = true },
                 )
+                if (chooseAudio) OptionPanel("Audio language", AppSettings.AUDIO_LANGUAGES.map { code ->
+                    Choice(code, code?.let { java.util.Locale.forLanguageTag(it).getDisplayLanguage(java.util.Locale.ENGLISH) } ?: "As each file has it")
+                }, audio, { audio = it; settings.audioLanguage = it }, { chooseAudio = false })
             }
             item("english") {
                 var english by remember { mutableStateOf(settings.englishSubtitles) }
                 val home = settings.audioLanguage ?: "te"
-                val homeName = java.util.Locale(home).getDisplayLanguage(java.util.Locale.ENGLISH)
+                val homeName = java.util.Locale.forLanguageTag(home).getDisplayLanguage(java.util.Locale.ENGLISH)
                 SettingRow(
                     icon = R.drawable.ic_subtitles,
                     title = "English subtitles for other languages",
@@ -134,6 +135,9 @@ fun SettingsScreen(
                         settings.englishSubtitles = english
                     },
                 )
+            }
+            if (accounts.isNotEmpty()) item("library-settings") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { LibrarySettings(accounts) }
             }
             if (accounts.isNotEmpty()) item("sync") {
                 // Accounts signed in before Megh asked for its hidden Drive folder can't sync until signed in again.
@@ -155,8 +159,15 @@ fun SettingsScreen(
                         synced == accounts.size -> "On · Continue watching follows you to any TV signed in to the same account"
                         else -> "Checking…"
                     },
-                    onClick = { if (waiting.isNotEmpty()) onAddAccount() },
+                    onClick = { if (waiting.isNotEmpty()) onAddAccount() else if (vm != null) accounts.forEach(vm::syncWatchHistory) },
                 )
+            }
+            if (vm != null) items(accounts, key = { "times:$it" }) { email ->
+                fun date(time: Long) = if (time == 0L) "Pending" else java.text.DateFormat.getDateTimeInstance(
+                    java.text.DateFormat.SHORT, java.text.DateFormat.SHORT).format(java.util.Date(time))
+                SettingRow(R.drawable.ic_tv, "Refresh · $email",
+                    "Library " + date(vm.lastLibrarySync(email)) + " · Progress " + date(WatchSyncer.lastSuccess(context, email)),
+                    { vm.refreshSource(email) })
             }
             item("searchHistory") {
                 var save by remember { mutableStateOf(settings.saveSearches) }
@@ -255,7 +266,7 @@ private fun AccountDialog(
                 Spacer(Modifier.height(8.dp))
                 Text(
                     if (confirming) {
-                        "Removing $email clears its watch history from this TV. Unsynced progress will be lost."
+                        "Removing $email clears local history. For a secondary Drive it also deletes its combined backup entries and exclusive list items. Original media and its own Drive history remain."
                     } else {
                         "Linked Google account"
                     },

@@ -144,6 +144,10 @@ fun TitleCardArt(title: Title, images: ImageLoader?, progress: Float? = null, wa
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
             )
         }
+        if (title is Title.Series && currentPreferences()["list/Watchlist/" + info.key] == "New episodes") {
+            Text("New episodes", modifier = Modifier.align(Alignment.TopStart).background(MeghColors.ScrimStrong).padding(4.dp),
+                style = MaterialTheme.typography.labelSmall, color = Color.White)
+        }
         if (watched) WatchedMark(Modifier.align(Alignment.TopEnd))
         if (progress != null) ProgressBar(progress, Modifier.align(Alignment.BottomStart))
     }

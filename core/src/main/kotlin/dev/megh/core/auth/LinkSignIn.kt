@@ -68,6 +68,16 @@ class LinkSignIn(
 ) {
     private val json = Json { ignoreUnknownKeys = true }
 
+    fun directSession(): LinkSession {
+        val random = SecureRandom()
+        return LinkSession(String(CharArray(CODE_LENGTH) { ALPHABET[random.nextInt(ALPHABET.length)] }), LinkCrypto.newKeyPair())
+    }
+
+    internal fun directExchange(session: LinkSession, message: String, verifier: String): LinkPoll {
+        val code = open(session, message)?.takeIf { it.isNotBlank() } ?: return LinkPoll.Pending
+        return exchange(code, verifier)
+    }
+
     /** Blocking. Makes a code and publishes this TV's key for the page to find. */
     @Throws(IOException::class)
     fun start(): LinkSession {
@@ -118,17 +128,18 @@ class LinkSignIn(
         String(plain, Charsets.UTF_8)
     }.getOrNull()
 
-    private fun exchange(authCode: String): LinkPoll {
+    private fun exchange(authCode: String, verifier: String? = null): LinkPoll {
         val body = FormBody.Builder()
             .add("code", authCode)
             .add("client_id", clientId)
             .add("client_secret", clientSecret)
             .add("redirect_uri", redirectUri)
             .add("grant_type", "authorization_code")
+            .apply { if (verifier != null) add("code_verifier", verifier) }
             .build()
         http.newCall(Request.Builder().url(tokenUrl).post(body).build()).execute().use { response ->
             val payload = response.body?.string().orEmpty()
-            if (!response.isSuccessful) throw IOException("code exchange failed: HTTP ${response.code}: $payload")
+            if (!response.isSuccessful) throw IOException("code exchange failed: HTTP ${response.code}")
             val tokens = json.decodeFromString(CodeExchangeResponse.serializer(), payload)
             if (DRIVE_READONLY !in tokens.scope.split(' ')) return LinkPoll.NoDriveAccess
             val refreshToken = tokens.refreshToken ?: throw IOException("Google returned no refresh token")

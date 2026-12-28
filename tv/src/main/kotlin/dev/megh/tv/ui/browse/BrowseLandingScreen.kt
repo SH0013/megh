@@ -38,13 +38,14 @@ internal fun BrowseLandingScreen(
     /** Home's own files after the titles: Your videos, Photos. */
     driveRows: List<DriveRow> = emptyList(),
     homeCatalog: Catalog? = null,
+    homeFeature: Title? = null,
 ) {
     // Read once per library: the saved hero starts the turn, and stays put when coming back.
     val featured = remember(titles, rows) { featuredTitles(savedHero, titles, rows) }
     var page by remember(featured) { mutableIntStateOf(0) }
     val home = homeCatalog != null
-    val opening = remember(homeCatalog, watch) { homeCatalog?.homePick(watch) }
-        ?: featured.getOrNull(page) ?: titles.firstOrNull()?.takeIf { home }
+    val opening = homeFeature ?: if (home) rows.firstOrNull { it.key == "continue" }?.titles?.firstOrNull() else null
+        ?: (if (home) null else featured.getOrNull(page))
     var highlighted by remember { mutableStateOf<Title?>(null) }
     var preview by remember { mutableStateOf<Title?>(null) }
     LaunchedEffect(highlighted) {
@@ -186,7 +187,7 @@ internal fun BrowseLandingScreen(
     // and stops once the rows are being browsed. The next picture is fetched first, so the
     // fade goes picture to picture, never through an empty frame.
     val context = androidx.compose.ui.platform.LocalContext.current
-    val rotating = !home && active && (heroFocused || atTop) && featured.size > 1
+    val rotating = !home && active && (!heroFocused && atTop) && featured.size > 1
     LaunchedEffect(rotating, page, featured) {
         if (!rotating) return@LaunchedEffect
         kotlinx.coroutines.delay(HERO_TURN_MS)

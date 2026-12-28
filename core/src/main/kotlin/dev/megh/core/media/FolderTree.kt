@@ -37,12 +37,24 @@ class FolderTree(snapshot: LibrarySnapshot) {
         names.keys.associateWith { place(snapshot.parentsOrFlat[it]) }
 
     /** Media at any depth below each folder or root. */
+    private val videos = HashMap<String, Int>()
+    private val bytes = HashMap<String, Long>()
+    private val incomplete = HashSet<String>()
+    fun videoCount(id: String) = videos[id] ?: 0
+    fun totalBytes(id: String): Long? = if (id in incomplete) null else bytes[id] ?: 0L
+
     private val counts: Map<String, Int> = HashMap<String, Int>().also { counts ->
         filesIn.forEach { (folder, files) ->
+            val videoCount = files.count { it.isVideo }
+            val size = files.sumOf { it.sizeBytes ?: 0L }
+            val missing = files.any { it.sizeBytes == null }
             var at: String? = folder
             val seen = HashSet<String>()
             while (at != null && seen.add(at)) {
                 counts[at] = (counts[at] ?: 0) + files.size
+                videos[at] = (videos[at] ?: 0) + videoCount
+                bytes[at] = (bytes[at] ?: 0L) + size
+                if (missing) incomplete.add(at)
                 at = parentOf[at]
             }
         }
@@ -60,22 +72,28 @@ class FolderTree(snapshot: LibrarySnapshot) {
         counts[SHARED_WITH_ME]?.let { add(FolderNode(SHARED_WITH_ME, "Shared with me", it)) }
     }
 
+    private val digits = Regex("[0-9]+")
+    private fun natural(value: String) = digits.replace(value.lowercase()) { it.value.padStart(20, '0') }
+    fun node(id: String) = roots.find { it.id == id } ?: names[id]?.let { FolderNode(id, it, counts[id] ?: 0) }
+
     /** Subfolders, A–Z. */
     fun folders(id: String): List<FolderNode> =
         childrenOf[id].orEmpty()
             .map { FolderNode(it, names.getValue(it), counts[it] ?: 0) }
-            .sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+            .sortedBy { natural(it.name) }
 
     /** Files directly in the folder, A–Z. */
     fun files(id: String): List<DriveFile> =
-        filesIn[id].orEmpty().sortedWith(compareBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+        filesIn[id].orEmpty().sortedBy { natural(it.name) }
 
     /** Up to [limit] files from anywhere under the folder, nearest first (for its cover picture). */
     fun filesBelow(id: String, limit: Int = 40): List<DriveFile> {
         val out = ArrayList<DriveFile>()
         val queue = ArrayDeque(listOf(id))
+        val visited = HashSet<String>()
         while (queue.isNotEmpty() && out.size < limit) {
             val at = queue.removeFirst()
+            if (!visited.add(at)) continue
             out += files(at).take(limit - out.size)
             childrenOf[at]?.let(queue::addAll)
         }

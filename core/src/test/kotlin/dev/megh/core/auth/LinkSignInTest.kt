@@ -1,5 +1,7 @@
 package dev.megh.core.auth
 
+import okhttp3.RequestBody.Companion.toRequestBody
+
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -7,6 +9,7 @@ import okio.ByteString.Companion.encodeUtf8
 import org.junit.After
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.math.BigInteger
@@ -44,6 +47,53 @@ class LinkSignInTest {
         relayUrl = server.url("/relay").toString().trimEnd('/'),
         tokenUrl = server.url("/token").toString(),
     )
+
+    @Test fun laptopPrefixesMatchThePairingPage() {
+        fun prefix(ip: String) = DirectLink.addressPrefix(java.net.InetAddress.getByName(ip) as java.net.Inet4Address)
+        assertEquals("GT", prefix("10.0.0.202"))
+        assertEquals("VN", prefix("192.168.1.57"))
+        assertEquals("VFFWC", prefix("172.16.2.1"))
+        assertEquals("WKPJZ", prefix("192.168.4.4"))
+        assertNull(prefix("8.8.8.8"))
+    }
+
+    @Test fun directSignInUsesLocalSocketAndOnlyCallsGoogleForExchange() {
+        val address = java.net.InetAddress.getByName("127.0.0.1") as java.net.Inet4Address
+        DirectLink(address, signIn, "https://example.com/link", LinkSession(Vector.CODE, vectorKeys())).use { link ->
+            val http = OkHttpClient.Builder().followRedirects(false).build()
+            fun send(url: String, expected: Int, payload: String? = null): LinkPoll {
+                val req = okhttp3.Request.Builder().url(url).apply {
+                    if (payload != null) {
+                        header("Origin", url.substringBeforeLast("/"))
+                        post(payload.toRequestBody())
+                    }
+                }.build()
+                val f = java.util.concurrent.CompletableFuture.supplyAsync { http.newCall(req).execute() }
+                val result = link.poll()
+                f.get(4, java.util.concurrent.TimeUnit.SECONDS).use {
+                    assertEquals(expected, it.code)
+                    if (expected == 302) assertEquals(link.qrUrl, it.header("Location"))
+                }
+                return result
+            }
+            val root = link.browserAddress.substringBeforeLast("/")
+            assertEquals(LinkPoll.Pending, send(link.browserAddress, 302))
+            assertEquals(LinkPoll.Pending, send(link.browserAddress.lowercase() + "/", 302))
+            assertEquals(LinkPoll.Pending, send("$root/finish", 200))
+            assertEquals(LinkPoll.Pending, send("$root/receive/invalid", 400))
+            assertEquals(LinkPoll.Pending, send("$root/complete", 400, "invalid"))
+            assertEquals(0, server.requestCount)
+            server.enqueue(MockResponse().setBody(
+                """{"access_token":"at","refresh_token":"rt","expires_in":3599,"id_token":"${idToken("a@example.com")}","scope":"${LinkSignIn.DRIVE_READONLY}"}"""
+            ))
+            val result = send("$root/complete", 200, LinkCrypto.base64Url(sealed.toByteArray()))
+            assertEquals("a@example.com", (result as LinkPoll.Granted).account.email)
+            assertEquals(1, server.requestCount)
+            val token = server.takeRequest()
+            assertEquals("/token", token.path)
+            assertTrue(token.body.readUtf8().contains("code_verifier="))
+        }
+    }
 
     @After fun stop() = server.shutdown()
 

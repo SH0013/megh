@@ -44,6 +44,7 @@ open class MainActivity : ComponentActivity() {
         vm.refreshAccounts()
         // Returning from the player: Continue watching and Resume move on.
         vm.refreshWatching()
+        vm.personal.sync()
     }
 
     override fun onStop() {

@@ -15,7 +15,7 @@ import java.io.IOException
 internal data class AppDataFile(val id: String)
 
 @Serializable
-internal data class AppDataList(val files: List<AppDataFile> = emptyList())
+internal data class AppDataList(val files: List<AppDataFile> = emptyList(), val nextPageToken: String? = null)
 
 class DriveApiException(message: String, val code: Int = 0) : IOException(message)
 
@@ -107,14 +107,30 @@ class DriveClient(
     // --- The app-data folder: a hidden area only Megh sees (scope drive.appdata) ---
 
     /** The id of the app-data file called [name], or null when there's none yet. */
-    fun findAppData(name: String): String? {
+    fun findAppData(name: String): String? = appDataIds(name).firstOrNull()
+
+    fun appDataIds(name: String): List<String> = buildList {
+        var page: String? = null
+        do {
         val url = "$baseUrl/files".toHttpUrl().newBuilder()
             .addQueryParameter("spaces", "appDataFolder")
             .addQueryParameter("q", "name = '${name.replace("'", "\\'")}' and trashed = false")
-            .addQueryParameter("fields", "files(id)")
+            .addQueryParameter("fields", "nextPageToken,files(id)")
+            .apply { page?.let { addQueryParameter("pageToken", it) } }
             .build()
         val body = send { token -> request(url, token) }
-        return json.decodeFromString(AppDataList.serializer(), body).files.firstOrNull()?.id
+        val result = json.decodeFromString(AppDataList.serializer(), body)
+        addAll(result.files.map { it.id })
+        page = result.nextPageToken
+        } while (page != null)
+    }
+
+    fun readVersioned(id: String): Pair<String, String?> {
+        val url = "$baseUrl/files/$id".toHttpUrl().newBuilder().addQueryParameter("alt", "media").build()
+        return fetch(url).use { response ->
+            if (!response.isSuccessful) throw DriveApiException("Could not read app data", response.code)
+            response.body?.string().orEmpty() to response.header("ETag")
+        }
     }
 
     fun readAppData(id: String): String {
@@ -136,10 +152,11 @@ class DriveClient(
         return json.decodeFromString(AppDataFile.serializer(), result).id
     }
 
-    fun updateAppData(id: String, content: String) {
+    fun updateAppData(id: String, content: String, version: String? = null) {
         val url = "${uploadBase()}/files/$id?uploadType=media".toHttpUrl()
         send { token ->
             Request.Builder().url(url).header("Authorization", "Bearer $token")
+                .apply { if (version != null) header("If-Match", version) }
                 .patch(content.toRequestBody("application/json".toMediaType())).build()
         }
     }
