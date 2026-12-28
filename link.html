@@ -141,7 +141,8 @@
       const payload = base64Url(new TextEncoder().encode(JSON.stringify(sealed)));
       show("Send the encrypted sign-in to " + data.tv + " on your Wi-Fi. Only continue if this address matches your TV.");
       $("send").hidden = false;
-      $("send").onclick = () => location.replace("http://" + data.tv + "/receive/" + payload);
+      const route = data.localPost ? "/finish#" : "/receive/";
+      $("send").onclick = () => location.assign("http://" + data.tv + route + payload);
     } catch {
       show("Could not finish direct sign-in. Scan the TV again in a regular browser tab.", "error");
     }
@@ -219,7 +220,7 @@
       history.replaceState(null, "", location.pathname);
       const data = {tv: fragment.get("tv"), key: fragment.get("key"), challenge: fragment.get("challenge")};
       if (validTV(data)) {
-        direct = {...data, expires: Date.now() + 600000};
+        direct = {...data, localPost: params.get("v") === "direct2", expires: Date.now() + 600000};
         $("manual").hidden = true;
         $("direct").hidden = false;
         $("direct").textContent = "Direct sign-in to " + data.tv + ". Only continue if you opened this link from your own TV on the same Wi-Fi.";
